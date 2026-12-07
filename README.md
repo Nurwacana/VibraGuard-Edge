@@ -14,7 +14,7 @@ VibraGuard-Edge/
 │   ├── cross_pg45_10cm.*   # Rotor/imbalance holder Cross 10 cm (lebar 18 mm, 2 cutout/lengan)
 │   ├── cross_pg45_15cm.*   # Rotor/imbalance holder Cross 15 cm (3 cutout/lengan)
 │   └── plang_pg45_10cm.*   # Prototipe awal Plang 10 cm
-├── firmware/           # Kode sumber firmware Edge FFT / RMS
+├── fw_VibraGuard-Edge/ # Firmware PlatformIO (ESP32 DevKit v1 - Edge FFT / RMS)
 ├── docs/               # Dokumentasi sistem, skematik, dan laporan
 ├── LICENSE             # Lisensi MIT
 └── README.md
