@@ -21,7 +21,7 @@ void setup() {
 }
 
 void loop() {
-    // TODO: Acquire accelerometer samples (e.g., MPU6050 / ADXL345 / IIS3DWB)
+    // TODO: Acquire accelerometer samples from SparkFun LSM6DSO (I2C)
     // TODO: Compute RMS & FFT peak frequency
     delay(1000);
 }
