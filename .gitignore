@@ -1,0 +1,17 @@
+# SolidCraft backups
+*.sc.bak
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Build / Firmware artifacts
+*.bin
+*.elf
+*.hex
+.pio/
+build/
+__pycache__/
+*.pyc
