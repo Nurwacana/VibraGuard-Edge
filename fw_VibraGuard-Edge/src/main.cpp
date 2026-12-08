@@ -75,6 +75,9 @@ void setMotor(bool on, const char* source) {
         Serial.printf("{\"type\":\"log\",\"msg\":\"[%s] Motor ON blocked: alarm active! Send RESET first.\"}\n", source);
         return;
     }
+    if (on && motorPwm == 0) {
+        motorPwm = MOTOR_DEFAULT_PWM;
+    }
     motorState = on;
     applyActuators();
     Serial.printf("{\"type\":\"log\",\"msg\":\"[%s] Motor -> %s (PWM=%u, target ~%u RPM, dir=%s)\"}\n",
