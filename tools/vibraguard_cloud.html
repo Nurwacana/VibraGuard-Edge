@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VibraGuard-Edge | Cloud Dashboard (iotku.org WSS)</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #131a2e;
+      --border: #24304f;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.35rem; }
+    .sub { color: var(--muted); font-size: 0.85rem; }
+    .btn {
+      border: 1px solid var(--border); background: #1e293b; color: var(--text);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
+      transition: 0.15s;
+    }
+    .btn:hover:not(:disabled) { filter: brightness(1.15); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; }
+    .btn-ok { background: #15803d; border-color: #22c55e; }
+    .btn-danger { background: #b91c1c; border-color: #ef4444; }
+    .btn-warn { background: #b45309; border-color: #f59e0b; }
+
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .conn-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
+    .conn-bar label { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--muted); }
+    .conn-bar input { width: 130px; text-align: left; }
+
+    .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
+    .slider-wrap { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+    input[type="range"] { width: 170px; accent-color: var(--accent); }
+
+    .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; }
+    .kpi-val { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+    .badge { display: inline-block; padding: 3px 10px; border-radius: 999px; font-size: 0.82rem; font-weight: 700; margin-top: 6px; }
+    .badge-ok { background: rgba(34,197,94,0.18); color: #4ade80; }
+    .badge-warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
+    .badge-danger { background: rgba(239,68,68,0.22); color: #f87171; }
+
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .chart-box { height: 260px; position: relative; }
+    #logBox {
+      height: 140px; overflow-y: auto; font-family: Consolas, monospace;
+      font-size: 0.8rem; color: #cbd5e1; background: #090d1a;
+      padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>VibraGuard-Edge Cloud Dashboard <span class="sub">| Monitor &amp; Kendali via iotku.org (WSS + Bit-Packing)</span></h1>
+      <div class="sub" id="connText">Status: Terputus</div>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn btn-primary" id="btnConnect">Hubungkan ke iotku.org</button>
+      <button class="btn" id="btnDisconnect" disabled>Putuskan</button>
+    </div>
+  </header>
+
+  <section class="card conn-bar">
+    <label>Host<input id="cfgHost" class="btn" value="iotku.org" style="width:140px;"></label>
+    <label>Telemetry ID<input id="cfgTid" class="btn" value="00868" style="width:100px;"></label>
+    <label>Command ID<input id="cfgCid" class="btn" value="00870" style="width:100px;"></label>
+    <label>Passkey<input id="cfgPass" type="password" class="btn" value="123123" style="width:120px;"></label>
+    <span class="sub" id="rawBadge" style="margin-left:auto;">Payload terakhir: -</span>
+  </section>
+
+  <section class="card controls">
+    <button class="btn btn-ok" id="btnOn" disabled>MOTOR ON</button>
+    <button class="btn btn-danger" id="btnOff" disabled>MOTOR OFF</button>
+    <button class="btn" id="btnRev" disabled>BALIK ARAH (REV)</button>
+    <button class="btn btn-warn" id="btnReset" disabled>RESET ALARM</button>
+    <button class="btn" id="btn500" disabled>Preset ~500 RPM (PWM 128)</button>
+    <div class="slider-wrap">
+      <span class="sub">PWM:</span>
+      <input type="range" id="pwmSlider" min="0" max="255" value="128" disabled />
+      <strong id="pwmVal">128</strong>
+    </div>
+  </section>
+
+  <section class="grid-kpi">
+    <div class="card">
+      <div class="kpi-label">Getaran RMS (Cutoff 2.0 g)</div>
+      <div class="kpi-val" id="kpiRms">0.00 g</div>
+      <span class="badge badge-ok" id="kpiStatus">NORMAL</span>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Velocity RMS (ISO 20816)</div>
+      <div class="kpi-val" id="kpiVel">0.0 mm/s</div>
+      <div class="sub" id="kpiPeak">Peak Freq: 0 Hz</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Tegangan Bus (INA219)</div>
+      <div class="kpi-val" id="kpiVbus">0.0 V</div>
+      <div class="sub" id="kpiMotor">Motor: OFF | Alarm: OFF</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Arus Motor (INA219)</div>
+      <div class="kpi-val" id="kpiCurr">0 mA</div>
+      <div class="sub" id="kpiLastTime">Update: -</div>
+    </div>
+  </section>
+
+  <section class="charts">
+    <div class="card">
+      <div class="kpi-label" style="margin-bottom:8px;">Tren Getaran Real-Time (RMS g &amp; Velocity mm/s)</div>
+      <div class="chart-box"><canvas id="vibChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="kpi-label" style="margin-bottom:8px;">Tren Daya Motor (Tegangan V &amp; Arus mA)</div>
+      <div class="chart-box"><canvas id="pwrChart"></canvas></div>
+    </div>
+  </section>
+
+  <section class="card">
+    <div class="kpi-label" style="margin-bottom:6px;">Log WebSocket iotku.org</div>
+    <div id="logBox"></div>
+  </section>
+
+  <script>
+    let wsTel = null, wsCmd = null;
+    const MAX_PTS = 60;
+    const labels = [], rmsArr = [], velArr = [], vbusArr = [], currArr = [];
+
+    const vibChart = new Chart(document.getElementById("vibChart").getContext("2d"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          { label: "RMS (g)", data: rmsArr, borderColor: "#38bdf8", yAxisID: "y", tension: 0.2, pointRadius: 1.5 },
+          { label: "Velocity (mm/s)", data: velArr, borderColor: "#f59e0b", yAxisID: "y1", tension: 0.2, pointRadius: 1.5 }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        scales: {
+          x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
+          y:  { position: "left",  title: { display: true, text: "RMS (g)", color: "#38bdf8" }, beginAtZero: true, suggestedMax: 1.0, ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+          y1: { position: "right", title: { display: true, text: "mm/s", color: "#f59e0b" }, beginAtZero: true, suggestedMax: 10, ticks: { color: "#94a3b8" }, grid: { drawOnChartArea: false } }
+        },
+        plugins: { legend: { labels: { color: "#e2e8f0" } } }
+      }
+    });
+
+    const pwrChart = new Chart(document.getElementById("pwrChart").getContext("2d"), {
+      type: "line",
+      data: {
+        labels,
+        datasets: [
+          { label: "Tegangan (V)", data: vbusArr, borderColor: "#22c55e", yAxisID: "y", tension: 0.2, pointRadius: 1.5 },
+          { label: "Arus (mA)", data: currArr, borderColor: "#a855f7", yAxisID: "y1", tension: 0.2, pointRadius: 1.5 }
+        ]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        scales: {
+          x: { ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
+          y:  { position: "left",  title: { display: true, text: "Volt (V)", color: "#22c55e" }, beginAtZero: true, suggestedMax: 25, ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } },
+          y1: { position: "right", title: { display: true, text: "mA", color: "#a855f7" }, beginAtZero: true, suggestedMax: 1000, ticks: { color: "#94a3b8" }, grid: { drawOnChartArea: false } }
+        },
+        plugins: { legend: { labels: { color: "#e2e8f0" } } }
+      }
+    });
+
+    function addLog(msg) {
+      const box = document.getElementById("logBox");
+      const div = document.createElement("div");
+      div.textContent = `[${new Date().toLocaleTimeString()}] ${msg}`;
+      box.appendChild(div);
+      if (box.children.length > 80) box.removeChild(box.firstChild);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setConnectedUi(ok) {
+      document.getElementById("btnConnect").disabled = ok;
+      document.getElementById("btnDisconnect").disabled = !ok;
+      ["btnOn", "btnOff", "btnRev", "btnReset", "btn500", "pwmSlider"].forEach(id => {
+        document.getElementById(id).disabled = !ok;
+      });
+    }
+
+    function decodeBitPackedB64(b64) {
+      const bin = atob(b64.trim());
+      if (bin.length !== 7) return null;
+      let p = 0n;
+      for (let i = 0; i < 7; i++) p = (p << 8n) | BigInt(bin.charCodeAt(i));
+      const rms   = Number((p >> 45n) & 0x7FFn) / 100;
+      const vel   = Number((p >> 35n) & 0x3FFn) / 10;
+      const hz    = Number((p >> 25n) & 0x3FFn);
+      const vbus  = Number((p >> 16n) & 0x1FFn) / 10;
+      const curr  = Number((p >> 4n)  & 0xFFFn);
+      const stIdx = Number((p >> 2n)  & 0x3n);
+      const motor = Boolean((p >> 1n) & 0x1n);
+      const alarm = Boolean(p & 0x1n);
+      const status = ["NORMAL", "WARNING", "DANGER"][stIdx] || "NORMAL";
+      return { rms, vel, hz, vbus, curr, status, motor, alarm };
+    }
+
+    function pushTelemetry(d, raw) {
+      const timeStr = new Date().toLocaleTimeString();
+      document.getElementById("rawBadge").textContent = "Payload terakhir: " + raw;
+      document.getElementById("kpiRms").textContent = d.rms.toFixed(2) + " g";
+      document.getElementById("kpiVel").textContent = d.vel.toFixed(1) + " mm/s";
+      document.getElementById("kpiPeak").textContent = `Peak Freq: ${d.hz} Hz`;
+      document.getElementById("kpiVbus").textContent = d.vbus.toFixed(1) + " V";
+      document.getElementById("kpiCurr").textContent = d.curr + " mA";
+      document.getElementById("kpiMotor").textContent = `Motor: ${d.motor ? "ON" : "OFF"} | Alarm: ${d.alarm ? "ON" : "OFF"}`;
+      document.getElementById("kpiLastTime").textContent = "Update: " + timeStr;
+
+      const badge = document.getElementById("kpiStatus");
+      badge.textContent = d.status;
+      badge.className = "badge " + (d.status === "DANGER" ? "badge-danger" : d.status === "WARNING" ? "badge-warn" : "badge-ok");
+
+      labels.push(timeStr);
+      rmsArr.push(d.rms);
+      velArr.push(d.vel);
+      vbusArr.push(d.vbus);
+      currArr.push(d.curr);
+      if (labels.length > MAX_PTS) {
+        labels.shift(); rmsArr.shift(); velArr.shift(); vbusArr.shift(); currArr.shift();
+      }
+      vibChart.update("none");
+      pwrChart.update("none");
+    }
+
+    function sendCommand(cmd) {
+      if (!wsCmd || wsCmd.readyState !== WebSocket.OPEN) {
+        addLog("Command WS belum terhubung!");
+        return;
+      }
+      wsCmd.send(cmd);
+      addLog("TX Command (00870) -> " + cmd);
+    }
+
+    document.getElementById("btnConnect").addEventListener("click", () => {
+      const host = document.getElementById("cfgHost").value.trim();
+      const tid  = document.getElementById("cfgTid").value.trim();
+      const cid  = document.getElementById("cfgCid").value.trim();
+      const pass = document.getElementById("cfgPass").value.trim();
+
+      const telUrl = `wss://${host}/?idsensor=${encodeURIComponent(tid)}&passkey=${encodeURIComponent(pass)}`;
+      const cmdUrl = `wss://${host}/?idsensor=${encodeURIComponent(cid)}&passkey=${encodeURIComponent(pass)}`;
+
+      wsTel = new WebSocket(telUrl);
+      wsCmd = new WebSocket(cmdUrl);
+
+      wsTel.onopen = () => {
+        setConnectedUi(true);
+        document.getElementById("connText").textContent = `Status: Terhubung ke ${host} (Telemetry ${tid}, Command ${cid})`;
+        addLog(`Telemetry WS (${tid}) connected`);
+      };
+      wsTel.onmessage = (ev) => {
+        try {
+          const msg = JSON.parse(ev.data);
+          if (msg.nilai) {
+            const decoded = decodeBitPackedB64(msg.nilai);
+            if (decoded) pushTelemetry(decoded, msg.nilai);
+          }
+        } catch (e) {}
+      };
+      wsTel.onclose = () => { addLog("Telemetry WS closed"); setConnectedUi(false); };
+      wsTel.onerror = () => addLog("Telemetry WS error");
+
+      wsCmd.onopen = () => addLog(`Command WS (${cid}) connected`);
+      wsCmd.onmessage = (ev) => addLog("RX Command Ack: " + ev.data);
+      wsCmd.onclose = () => addLog("Command WS closed");
+    });
+
+    document.getElementById("btnDisconnect").addEventListener("click", () => {
+      if (wsTel) wsTel.close();
+      if (wsCmd) wsCmd.close();
+      setConnectedUi(false);
+      document.getElementById("connText").textContent = "Status: Terputus";
+    });
+
+    document.getElementById("btnOn").addEventListener("click", () => sendCommand("ON"));
+    document.getElementById("btnOff").addEventListener("click", () => sendCommand("OFF"));
+    document.getElementById("btnRev").addEventListener("click", () => sendCommand("REV"));
+    document.getElementById("btnReset").addEventListener("click", () => sendCommand("RESET"));
+    document.getElementById("btn500").addEventListener("click", () => {
+      document.getElementById("pwmSlider").value = 128;
+      document.getElementById("pwmVal").textContent = "128";
+      sendCommand("PWM:128");
+    });
+
+    const slider = document.getElementById("pwmSlider");
+    slider.addEventListener("input", () => { document.getElementById("pwmVal").textContent = slider.value; });
+    slider.addEventListener("change", () => sendCommand("PWM:" + slider.value));
+  </script>
+</body>
+</html>
