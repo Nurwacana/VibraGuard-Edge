@@ -1,0 +1,327 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VibraGuard-Edge | USB Real-Time Vibration & Motor Studio</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg: #0b1020;
+      --card: #131a2e;
+      --border: #24304f;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #38bdf8;
+      --ok: #22c55e;
+      --warn: #f59e0b;
+      --danger: #ef4444;
+    }
+    * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
+    header {
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+      gap: 12px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
+    }
+    h1 { margin: 0; font-size: 1.35rem; letter-spacing: 0.3px; }
+    .sub { color: var(--muted); font-size: 0.85rem; }
+    .btn {
+      border: 1px solid var(--border); background: #1e293b; color: var(--text);
+      padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
+      transition: 0.15s;
+    }
+    .btn:hover:not(:disabled) { filter: brightness(1.15); }
+    .btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .btn-primary { background: #0284c7; border-color: #38bdf8; }
+    .btn-ok { background: #15803d; border-color: #22c55e; }
+    .btn-danger { background: #b91c1c; border-color: #ef4444; }
+    .btn-warn { background: #b45309; border-color: #f59e0b; }
+
+    .grid-kpi {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr));
+      gap: 12px; margin-bottom: 16px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border);
+      border-radius: 12px; padding: 14px;
+    }
+    .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; }
+    .kpi-val { font-size: 1.45rem; font-weight: 700; margin-top: 4px; }
+    .badge {
+      display: inline-block; padding: 3px 10px; border-radius: 999px;
+      font-size: 0.82rem; font-weight: 700; margin-top: 6px;
+    }
+    .badge-ok { background: rgba(34,197,94,0.18); color: #4ade80; }
+    .badge-warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
+    .badge-danger { background: rgba(239,68,68,0.22); color: #f87171; }
+
+    .controls {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px;
+    }
+    .slider-wrap { display: flex; align-items: center; gap: 10px; margin-left: auto; }
+    input[type="range"] { width: 170px; accent-color: var(--accent); }
+
+    .charts {
+      display: grid; grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+      gap: 14px; margin-bottom: 16px;
+    }
+    .chart-box { height: 290px; position: relative; }
+    .bottom-grid {
+      display: grid; grid-template-columns: 1fr 1.4fr; gap: 14px;
+    }
+    @media (max-width: 820px) { .bottom-grid { grid-template-columns: 1fr; } }
+    table { width: 100%; border-collapse: collapse; font-size: 0.88rem; }
+    th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--border); }
+    th { color: var(--muted); font-weight: 600; }
+    #logBox {
+      height: 150px; overflow-y: auto; font-family: Consolas, monospace;
+      font-size: 0.8rem; color: #cbd5e1; background: #090d1a;
+      padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div>
+      <h1>VibraGuard-Edge Studio <span class="sub">| USB Real-Time Analyzer (6.66 kHz LSM6DSO + INA219 + BTN7970B)</span></h1>
+      <div class="sub" id="connText">Status: Terputus — Gunakan Chrome / Edge lalu klik Hubungkan USB</div>
+    </div>
+    <div style="display:flex; gap:8px;">
+      <button class="btn btn-primary" id="btnConnect">Hubungkan USB (921600)</button>
+      <button class="btn" id="btnDisconnect" disabled>Putuskan</button>
+      <button class="btn" id="btnCsv">Export CSV</button>
+    </div>
+  </header>
+
+  <section class="card controls">
+    <button class="btn btn-ok" id="btnOn" disabled>MOTOR ON</button>
+    <button class="btn btn-danger" id="btnOff" disabled>MOTOR OFF</button>
+    <button class="btn" id="btnRev" disabled>BALIK ARAH (REV)</button>
+    <button class="btn btn-warn" id="btnReset" disabled>RESET ALARM</button>
+    <button class="btn" id="btn500" disabled>Preset ~500 RPM (PWM 128)</button>
+    <div class="slider-wrap">
+      <span class="sub">PWM:</span>
+      <input type="range" id="pwmSlider" min="0" max="255" value="128" disabled />
+      <strong id="pwmVal">128</strong>
+    </div>
+  </section>
+
+  <section class="grid-kpi">
+    <div class="card">
+      <div class="kpi-label">Getaran RMS</div>
+      <div class="kpi-val" id="kpiRms">0.0000 g</div>
+      <span class="badge badge-ok" id="kpiStatus">NORMAL</span>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Frekuensi Dominan #1</div>
+      <div class="kpi-val" id="kpiPeak">0.0 Hz</div>
+      <div class="sub" id="kpiPeakMag">Mag: 0.000</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Tegangan Bus (INA219)</div>
+      <div class="kpi-val" id="kpiVbus">0.00 V</div>
+      <div class="sub" id="kpiMotorState">Motor: OFF</div>
+    </div>
+    <div class="card">
+      <div class="kpi-label">Arus & Daya Motor</div>
+      <div class="kpi-val" id="kpiCurr">0.0 mA</div>
+      <div class="sub" id="kpiPwr">Daya: 0.0 mW</div>
+    </div>
+  </section>
+
+  <section class="charts">
+    <div class="card">
+      <div class="kpi-label" style="margin-bottom:8px;">Diagram Berbasis Waktu (Time-Domain Waveform @ 6.66 kHz)</div>
+      <div class="chart-box"><canvas id="timeChart"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="kpi-label" style="margin-bottom:8px;">Diagram Frekuensi (FFT Spectrum 0 – 3330 Hz)</div>
+      <div class="chart-box"><canvas id="fftChart"></canvas></div>
+    </div>
+  </section>
+
+  <section class="bottom-grid">
+    <div class="card">
+      <div class="kpi-label" style="margin-bottom:6px;">Log Getaran Mayoritas (Top-3 FFT Peaks)</div>
+      <table>
+        <thead><tr><th>Rank</th><th>Frekuensi (Hz)</th><th>Magnitudo</th></tr></thead>
+        <tbody id="peaksBody">
+          <tr><td>#1</td><td>-</td><td>-</td></tr>
+          <tr><td>#2</td><td>-</td><td>-</td></tr>
+          <tr><td>#3</td><td>-</td><td>-</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="card">
+      <div class="kpi-label" style="margin-bottom:6px;">Log Aktivitas & Serial</div>
+      <div id="logBox"></div>
+    </div>
+  </section>
+
+  <script>
+    let port, reader, writer, keepReading = false;
+    const csvRows = [["timestamp", "rms_g", "peak1_hz", "peak1_mag", "vbus_v", "current_ma", "power_mw", "pwm", "motor", "status"]];
+
+    const timeCtx = document.getElementById("timeChart").getContext("2d");
+    const fftCtx = document.getElementById("fftChart").getContext("2d");
+
+    const timeChart = new Chart(timeCtx, {
+      type: "line",
+      data: {
+        labels: Array.from({ length: 128 }, (_, i) => (i * 0.15).toFixed(1)),
+        datasets: [{ label: "Akselerasi AC (g)", data: Array(128).fill(0), borderColor: "#38bdf8", borderWidth: 1.8, pointRadius: 0, tension: 0.15 }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        scales: {
+          x: { title: { display: true, text: "Waktu (ms)", color: "#94a3b8" }, ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
+          y: { title: { display: true, text: "Amplitudo (g)", color: "#94a3b8" }, ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } }
+        },
+        plugins: { legend: { labels: { color: "#e2e8f0" } } }
+      }
+    });
+
+    const fftLabels = Array.from({ length: 64 }, (_, i) => Math.round((i + 0.5) * (3330 / 64)) + " Hz");
+    const fftChart = new Chart(fftCtx, {
+      type: "bar",
+      data: {
+        labels: fftLabels,
+        datasets: [{ label: "Magnitudo FFT", data: Array(64).fill(0), backgroundColor: "#22c55e" }]
+      },
+      options: {
+        responsive: true, maintainAspectRatio: false, animation: false,
+        scales: {
+          x: { title: { display: true, text: "Frekuensi (Hz)", color: "#94a3b8" }, ticks: { color: "#94a3b8", maxTicksLimit: 10 }, grid: { color: "#1e293b" } },
+          y: { title: { display: true, text: "Magnitudo", color: "#94a3b8" }, ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" }, beginAtZero: true }
+        },
+        plugins: { legend: { labels: { color: "#e2e8f0" } } }
+      }
+    });
+
+    function addLog(text) {
+      const box = document.getElementById("logBox");
+      const line = document.createElement("div");
+      line.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
+      box.appendChild(line);
+      box.scrollTop = box.scrollHeight;
+    }
+
+    function setControlsEnabled(enabled) {
+      ["btnDisconnect", "btnOn", "btnOff", "btnRev", "btnReset", "btn500", "pwmSlider"].forEach(id => {
+        document.getElementById(id).disabled = !enabled;
+      });
+      document.getElementById("btnConnect").disabled = enabled;
+    }
+
+    async function sendCmd(cmd) {
+      if (!writer) return;
+      await writer.write(new TextEncoder().encode(cmd + "\n"));
+      addLog("TX -> " + cmd);
+    }
+
+    function updateUi(d) {
+      document.getElementById("kpiRms").textContent = Number(d.rms).toFixed(4) + " g";
+      const badge = document.getElementById("kpiStatus");
+      badge.textContent = d.status;
+      badge.className = "badge " + (d.status === "DANGER" ? "badge-danger" : d.status === "WARNING" ? "badge-warn" : "badge-ok");
+
+      if (d.peaks && d.peaks.length > 0) {
+        document.getElementById("kpiPeak").textContent = d.peaks[0].hz.toFixed(1) + " Hz";
+        document.getElementById("kpiPeakMag").textContent = "Mag: " + d.peaks[0].mag.toFixed(3);
+        const rows = d.peaks.map((p, idx) => `<tr><td>#${idx + 1}</td><td>${p.hz.toFixed(1)} Hz</td><td>${p.mag.toFixed(3)}</td></tr>`).join("");
+        document.getElementById("peaksBody").innerHTML = rows;
+      }
+
+      document.getElementById("kpiVbus").textContent = Number(d.vbus).toFixed(2) + " V";
+      document.getElementById("kpiCurr").textContent = Number(d.curr).toFixed(1) + " mA";
+      document.getElementById("kpiPwr").textContent = "Daya: " + Number(d.pwr).toFixed(1) + " mW";
+      document.getElementById("kpiMotorState").textContent = `Motor: ${d.motor ? "ON" : "OFF"} (${d.rev ? "REV" : "FWD"}, PWM ${d.pwm})`;
+
+      if (Array.isArray(d.wave) && d.wave.length === 128) {
+        timeChart.data.datasets[0].data = d.wave;
+        timeChart.update("none");
+      }
+      if (Array.isArray(d.fft) && d.fft.length === 64) {
+        fftChart.data.datasets[0].data = d.fft;
+        fftChart.update("none");
+      }
+
+      const p1 = (d.peaks && d.peaks[0]) ? d.peaks[0] : { hz: 0, mag: 0 };
+      csvRows.push([new Date().toISOString(), d.rms, p1.hz, p1.mag, d.vbus, d.curr, d.pwr, d.pwm, d.motor, d.status]);
+    }
+
+    document.getElementById("btnConnect").addEventListener("click", async () => {
+      if (!("serial" in navigator)) {
+        alert("Browser tidak mendukung WebSerial! Gunakan Google Chrome atau Microsoft Edge.");
+        return;
+      }
+      try {
+        port = await navigator.serial.requestPort();
+        await port.open({ baudRate: 921600 });
+        writer = port.writable.getWriter();
+        keepReading = true;
+        setControlsEnabled(true);
+        document.getElementById("connText").textContent = "Status: Terhubung via USB (921600 baud)";
+        addLog("USB Serial connected @ 921600 baud");
+
+        const decoder = new TextDecoderStream();
+        port.readable.pipeTo(decoder.writable);
+        reader = decoder.readable.getReader();
+
+        let buffer = "";
+        while (keepReading) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += value;
+          const lines = buffer.split("\n");
+          buffer = lines.pop();
+          for (const raw of lines) {
+            const line = raw.trim();
+            if (!line.startsWith("{")) continue;
+            try {
+              const msg = JSON.parse(line);
+              if (msg.type === "frame") updateUi(msg);
+              else if (msg.type === "log" || msg.type === "boot") addLog(JSON.stringify(msg));
+            } catch (_) {}
+          }
+        }
+      } catch (err) {
+        addLog("Error: " + err.message);
+      }
+    });
+
+    document.getElementById("btnDisconnect").addEventListener("click", async () => {
+      keepReading = false;
+      try { if (reader) await reader.cancel(); } catch (_) {}
+      try { if (writer) writer.releaseLock(); } catch (_) {}
+      try { if (port) await port.close(); } catch (_) {}
+      setControlsEnabled(false);
+      document.getElementById("connText").textContent = "Status: Terputus";
+      addLog("USB Serial disconnected");
+    });
+
+    document.getElementById("btnOn").addEventListener("click", () => sendCmd("ON"));
+    document.getElementById("btnOff").addEventListener("click", () => sendCmd("OFF"));
+    document.getElementById("btnRev").addEventListener("click", () => sendCmd("REV"));
+    document.getElementById("btnReset").addEventListener("click", () => sendCmd("RESET"));
+    document.getElementById("btn500").addEventListener("click", () => {
+      document.getElementById("pwmSlider").value = 128;
+      document.getElementById("pwmVal").textContent = "128";
+      sendCmd("PWM:128");
+    });
+
+    const slider = document.getElementById("pwmSlider");
+    slider.addEventListener("input", () => { document.getElementById("pwmVal").textContent = slider.value; });
+    slider.addEventListener("change", () => sendCmd("PWM:" + slider.value));
+
+    document.getElementById("btnCsv").addEventListener("click", () => {
+      const csv = csvRows.map(r => r.join(",")).join("\n");
+      const blob = new Blob([csv], { type: "text/csv" });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = `vibraguard_log_${Date.now()}.csv`;
+      a.click();
+    });
+  </script>
+</body>
+</html>

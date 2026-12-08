@@ -22,6 +22,7 @@ bool inaReady = false;
 
 double vReal[FFT_SAMPLES];
 double vImag[FFT_SAMPLES];
+float  wavePreview[128]; // 128-point time-domain snapshot for USB Studio
 ArduinoFFT<double> FFT(vReal, vImag, FFT_SAMPLES, SAMPLING_FREQ_HZ);
 
 WebSocketsClient wsClient;
@@ -49,6 +50,7 @@ float busVoltageV = 0.0f;
 float currentMa = 0.0f;
 float powerMw = 0.0f;
 
+uint32_t lastUsbStreamMs = 0;
 uint32_t lastTelemetryMs = 0;
 uint32_t lastMqttRetryMs = 0;
 
@@ -70,12 +72,12 @@ void applyActuators() {
 
 void setMotor(bool on, const char* source) {
     if (on && alarmState) {
-        Serial.printf("[%s] Motor ON blocked: alarm active! Send RESET first.\n", source);
+        Serial.printf("{\"type\":\"log\",\"msg\":\"[%s] Motor ON blocked: alarm active! Send RESET first.\"}\n", source);
         return;
     }
     motorState = on;
     applyActuators();
-    Serial.printf("[%s] Motor -> %s (PWM=%u, target ~%u RPM, dir=%s)\n",
+    Serial.printf("{\"type\":\"log\",\"msg\":\"[%s] Motor -> %s (PWM=%u, target ~%u RPM, dir=%s)\"}\n",
                   source,
                   motorState ? "ON" : "OFF",
                   motorPwm,
@@ -86,14 +88,14 @@ void setMotor(bool on, const char* source) {
 void setMotorPwm(uint8_t pwmVal, const char* source) {
     motorPwm = pwmVal;
     applyActuators();
-    Serial.printf("[%s] Motor PWM -> %u/255\n", source, motorPwm);
+    Serial.printf("{\"type\":\"log\",\"msg\":\"[%s] Motor PWM -> %u/255\"}\n", source, motorPwm);
 }
 
 void resetAlarm(const char* source) {
     alarmState = false;
     dangerStreak = 0;
     applyActuators();
-    Serial.printf("[%s] Alarm RESET\n", source);
+    Serial.printf("{\"type\":\"log\",\"msg\":\"[%s] Alarm RESET\"}\n", source);
 }
 
 // ============================================================
@@ -112,7 +114,7 @@ void readPowerMetrics() {
 }
 
 // ============================================================
-// Edge Vibration Acquisition + RMS + Top-3 Dominant FFT Peaks
+// Edge Vibration Acquisition (6.66 kHz) + RMS + Top-3 FFT
 // ============================================================
 void extractTopFftPeaks() {
     for (uint8_t k = 0; k < TOP_FFT_PEAKS; k++) {
@@ -123,12 +125,10 @@ void extractTopFftPeaks() {
     const uint16_t halfBins = FFT_SAMPLES / 2;
     const double binWidthHz = SAMPLING_FREQ_HZ / static_cast<double>(FFT_SAMPLES);
 
-    // Scan bins 1..(N/2 - 1), skipping DC bin 0
     for (uint16_t i = 1; i < halfBins; i++) {
         double mag = vReal[i];
         double freq = i * binWidthHz;
 
-        // Insert into sorted top-K list
         for (uint8_t k = 0; k < TOP_FFT_PEAKS; k++) {
             if (mag > topMag[k]) {
                 for (int8_t shift = TOP_FFT_PEAKS - 1; shift > k; shift--) {
@@ -150,35 +150,45 @@ void acquireAndAnalyzeVibration() {
             topFreqHz[k] = 0.0;
             topMag[k] = 0.0;
         }
+        memset(wavePreview, 0, sizeof(wavePreview));
         lastStatus = "NO_SENSOR";
         return;
     }
 
+    uint8_t raw[6];
     double sumMag = 0.0;
     for (uint16_t i = 0; i < FFT_SAMPLES; i++) {
         uint32_t tStart = micros();
-        float ax = myIMU.readFloatAccelX();
-        float ay = myIMU.readFloatAccelY();
-        float az = myIMU.readFloatAccelZ();
 
-        double mag = sqrt(static_cast<double>(ax) * ax +
-                          static_cast<double>(ay) * ay +
-                          static_cast<double>(az) * az);
+        // Single 6-byte I2C burst read from OUTX_L_A (0x28) for 6.66 kHz speed
+        myIMU.readMultipleRegisters(raw, 0x28, 6);
+        int16_t rx = static_cast<int16_t>((raw[1] << 8) | raw[0]);
+        int16_t ry = static_cast<int16_t>((raw[3] << 8) | raw[2]);
+        int16_t rz = static_cast<int16_t>((raw[5] << 8) | raw[4]);
+
+        double ax = rx * ACCEL_SENS_G_LSB;
+        double ay = ry * ACCEL_SENS_G_LSB;
+        double az = rz * ACCEL_SENS_G_LSB;
+
+        double mag = sqrt(ax * ax + ay * ay + az * az);
         vReal[i] = mag;
         vImag[i] = 0.0;
         sumMag += mag;
 
         while (micros() - tStart < SAMPLE_PERIOD_US) {
-            // Busy-wait for uniform sampling interval
+            // Uniform 150 us sampling interval (6.66 kHz)
         }
     }
 
-    // Remove DC component (gravity + static bias) and compute RMS
+    // Remove DC component (gravity + static bias), save 128-pt waveform, compute RMS
     double meanMag = sumMag / FFT_SAMPLES;
     double sumSq = 0.0;
     for (uint16_t i = 0; i < FFT_SAMPLES; i++) {
         vReal[i] -= meanMag;
         sumSq += vReal[i] * vReal[i];
+        if (i < 128) {
+            wavePreview[i] = static_cast<float>(vReal[i]);
+        }
     }
     lastRmsG = sqrt(sumSq / FFT_SAMPLES);
 
@@ -198,7 +208,7 @@ void acquireAndAnalyzeVibration() {
             alarmState = true;
             motorState = false;
             applyActuators();
-            Serial.println(F("[EDGE PROTECTION] DANGER vibration! BTN7970B AUTO-CUTOFF & Alarm ON."));
+            Serial.println(F("{\"type\":\"log\",\"msg\":\"[EDGE PROTECTION] DANGER vibration! BTN7970B AUTO-CUTOFF & Alarm ON.\"}"));
         }
     } else if (lastRmsG >= WARN_RMS_G) {
         lastStatus = "WARNING";
@@ -210,12 +220,63 @@ void acquireAndAnalyzeVibration() {
 }
 
 // ============================================================
+// USB Real-Time Stream (Time Waveform + FFT Spectrum)
+// ============================================================
+void streamUsbFrame() {
+    JsonDocument doc;
+    doc["type"] = "frame";
+    doc["fs"] = SAMPLING_FREQ_HZ;
+    doc["n"] = FFT_SAMPLES;
+    doc["rms"] = round(lastRmsG * 10000.0) / 10000.0;
+    doc["status"] = lastStatus;
+    doc["motor"] = motorState;
+    doc["rev"] = motorReverse;
+    doc["pwm"] = motorPwm;
+    doc["alarm"] = alarmState;
+    doc["vbus"] = round(busVoltageV * 100.0) / 100.0;
+    doc["curr"] = round(currentMa * 10.0) / 10.0;
+    doc["pwr"] = round(powerMw * 10.0) / 10.0;
+    doc["mqtt"] = mqttClient.isConnected();
+
+    JsonArray peaks = doc["peaks"].to<JsonArray>();
+    for (uint8_t k = 0; k < TOP_FFT_PEAKS; k++) {
+        JsonObject p = peaks.add<JsonObject>();
+        p["hz"] = round(topFreqHz[k] * 10.0) / 10.0;
+        p["mag"] = round(topMag[k] * 1000.0) / 1000.0;
+    }
+
+    // 128-point time-domain waveform (first 128 samples @ 6.66 kHz = 19.2 ms)
+    JsonArray wave = doc["wave"].to<JsonArray>();
+    for (uint16_t i = 0; i < 128; i++) {
+        wave.add(round(wavePreview[i] * 1000.0) / 1000.0);
+    }
+
+    // 64-bin FFT spectrum (grouped in 8-bin max-pooling across 512 bins -> 0..3330 Hz)
+    JsonArray spec = doc["fft"].to<JsonArray>();
+    const uint16_t halfBins = FFT_SAMPLES / 2; // 512
+    const uint16_t groupSize = halfBins / 64;  // 8 bins per bar (~52 Hz/bar)
+    for (uint16_t g = 0; g < 64; g++) {
+        double maxBin = 0.0;
+        uint16_t startBin = (g == 0) ? 1 : (g * groupSize);
+        uint16_t endBin = (g + 1) * groupSize;
+        for (uint16_t b = startBin; b < endBin; b++) {
+            if (vReal[b] > maxBin) {
+                maxBin = vReal[b];
+            }
+        }
+        spec.add(round(maxBin * 1000.0) / 1000.0);
+    }
+
+    serializeJson(doc, Serial);
+    Serial.println();
+}
+
+// ============================================================
 // MQTT Command Handler & Telemetry Publish
 // ============================================================
 void handleCommandPayload(const String& payload) {
     String cmd = payload;
     cmd.trim();
-    Serial.printf("[MQTT CMD] Received: %s\n", cmd.c_str());
 
     if (cmd.equalsIgnoreCase("ON")) {
         setMotor(true, "MQTT");
@@ -285,19 +346,12 @@ void publishTelemetry(bool criticalAlert = false) {
     String out;
     serializeJson(doc, out);
 
-    // QoS 0 for periodic telemetry (Soal 5b); QoS 1 for critical alert (Soal 5c)
     uint8_t qos = criticalAlert ? 1 : 0;
     mqttClient.publish(TOPIC_TELEMETRY, out, false, qos);
 }
 
 void connectMqttIfReady() {
-    if (WiFi.status() != WL_CONNECTED) {
-        return;
-    }
-    if (!wsClient.isConnected()) {
-        return;
-    }
-    if (mqttClient.isConnected()) {
+    if (WiFi.status() != WL_CONNECTED || !wsClient.isConnected() || mqttClient.isConnected()) {
         return;
     }
     if (millis() - lastMqttRetryMs < 3000) {
@@ -305,15 +359,11 @@ void connectMqttIfReady() {
     }
     lastMqttRetryMs = millis();
 
-    Serial.print(F("[MQTT] Connecting over WSS to iotku.org... "));
     if (mqttClient.connect(MQTT_DEVICE_ID, MQTT_USERNAME, mqttPasskey)) {
-        Serial.println(F("CONNECTED!"));
         mqttClient.subscribe(TOPIC_COMMAND, [](const String& payload, const size_t size) {
             (void)size;
             handleCommandPayload(payload);
         });
-    } else {
-        Serial.println(F("FAILED (will retry)."));
     }
 }
 
@@ -336,30 +386,24 @@ void setupWiFi() {
     WiFiManagerParameter customPasskey("passkey", "MQTT Passkey", mqttPasskey, sizeof(mqttPasskey));
     wm.addParameter(&customPasskey);
 
-    Serial.println(F("[WiFi] Starting WiFiManager (AP: VibraGuard-Setup)..."));
     bool res = wm.autoConnect("VibraGuard-Setup", "12345678");
     if (!res) {
-        Serial.println(F("[WiFi] Portal timeout -> continuing in OFFLINE EDGE MODE."));
-    } else {
-        Serial.print(F("[WiFi] Connected! IP: "));
-        Serial.println(WiFi.localIP());
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] Offline Edge Mode\"}"));
     }
 
     if (shouldSaveConfig) {
         strncpy(mqttPasskey, customPasskey.getValue(), sizeof(mqttPasskey) - 1);
         prefs.putString("passkey", mqttPasskey);
-        Serial.println(F("[WiFi] Saved updated MQTT Passkey to NVS."));
     }
     prefs.end();
 
-    // Configure WebSocket Secure (WSS) client to iotku.org:443
     wsClient.beginSSL(MQTT_BROKER, MQTT_WSS_PORT, MQTT_WS_PATH, "", "mqtt");
     wsClient.setReconnectInterval(3000);
     mqttClient.begin(wsClient);
 }
 
 // ============================================================
-// Serial Offline Test Commands (Soal 1c)
+// USB Serial Real-Time Commands (Laptop Studio & Offline Test)
 // ============================================================
 void processSerialCommands() {
     if (!Serial.available()) {
@@ -368,23 +412,21 @@ void processSerialCommands() {
     String line = Serial.readStringUntil('\n');
     line.trim();
     if (line.equalsIgnoreCase("ON")) {
-        setMotor(true, "SERIAL");
+        setMotor(true, "USB");
     } else if (line.equalsIgnoreCase("OFF")) {
-        setMotor(false, "SERIAL");
+        setMotor(false, "USB");
     } else if (line.equalsIgnoreCase("REV")) {
         motorReverse = !motorReverse;
         applyActuators();
-        Serial.printf("[SERIAL] Direction -> %s\n", motorReverse ? "REVERSE" : "FORWARD");
+        Serial.printf("{\"type\":\"log\",\"msg\":\"[USB] Direction -> %s\"}\n", motorReverse ? "REV" : "FWD");
     } else if (line.startsWith("PWM:") || line.startsWith("pwm:")) {
         int val = constrain(line.substring(4).toInt(), 0, 255);
-        setMotorPwm(static_cast<uint8_t>(val), "SERIAL");
+        setMotorPwm(static_cast<uint8_t>(val), "USB");
     } else if (line.equalsIgnoreCase("RESET")) {
-        resetAlarm("SERIAL");
+        resetAlarm("USB");
     } else if (line.equalsIgnoreCase("WIFI_RESET")) {
         WiFiManager wm;
         wm.resetSettings();
-        Serial.println(F("[WiFi] Credentials cleared. Rebooting..."));
-        delay(500);
         ESP.restart();
     }
 }
@@ -393,14 +435,8 @@ void processSerialCommands() {
 // Arduino Entry Points
 // ============================================================
 void setup() {
-    Serial.begin(115200);
-    delay(500);
-    Serial.println(F("\n================================================="));
-    Serial.println(F("  VibraGuard-Edge | ESP32 DevKit v1"));
-    Serial.println(F("  IMU: SparkFun LSM6DSO (Wire1: SDA=26, SCL=27)"));
-    Serial.println(F("  PWR: INA219           (Wire : SDA=21, SCL=22)"));
-    Serial.println(F("  DRV: BTN7970B         (PWM=25, DIR=33/32)"));
-    Serial.println(F("================================================="));
+    Serial.begin(921600);
+    delay(300);
 
     pinMode(PIN_MOTOR_DIR1, OUTPUT);
     pinMode(PIN_MOTOR_DIR2, OUTPUT);
@@ -411,38 +447,32 @@ void setup() {
     ledcAttachPin(PIN_MOTOR_PWM, PWM_CHANNEL);
     applyActuators();
 
-    // Brief local buzzer self-test
     digitalWrite(PIN_BUZZER, HIGH);
-    delay(100);
+    delay(80);
     digitalWrite(PIN_BUZZER, LOW);
 
-    // Initialize I2C Bus 0 (INA219 on D21/D22)
+    // I2C Bus 0 (INA219 on D21/D22)
     Wire.begin(PIN_INA_SDA, PIN_INA_SCL);
     Wire.setClock(400000);
     if (ina219.begin(&Wire)) {
         ina219.setCalibration_32V_2A();
         inaReady = true;
-        Serial.println(F("[PWR] INA219 initialized (32V/2A range on SDA=21, SCL=22)."));
-    } else {
-        inaReady = false;
-        Serial.println(F("[PWR] ERROR: INA219 not detected! Check SDA=21, SCL=22."));
     }
 
-    // Initialize I2C Bus 1 (SparkFun LSM6DSO on D26/D27)
+    // I2C Bus 1 (SparkFun LSM6DSO on D26/D27 at 1 MHz Fast-Mode Plus for 6.66 kHz ODR)
     Wire1.begin(PIN_IMU_SDA, PIN_IMU_SCL);
-    Wire1.setClock(400000);
+    Wire1.setClock(1000000);
     if (myIMU.begin(DEFAULT_ADDRESS, Wire1)) {
         myIMU.initialize(BASIC_SETTINGS);
         myIMU.setAccelRange(ACCEL_RANGE_G);
         myIMU.setAccelDataRate(ACCEL_ODR_HZ);
         imuReady = true;
-        Serial.println(F("[IMU] SparkFun LSM6DSO initialized (Wire1 SDA=26, SCL=27, 833Hz, +/-4g)."));
-    } else {
-        imuReady = false;
-        Serial.println(F("[IMU] ERROR: SparkFun LSM6DSO not detected! Check SDA=26, SCL=27."));
     }
 
-    Serial.println(F("[TEST] Serial commands: ON | OFF | REV | PWM:<0-255> | RESET | WIFI_RESET"));
+    Serial.printf("{\"type\":\"boot\",\"imu\":%s,\"ina\":%s,\"fs\":%.0f}\n",
+                  imuReady ? "true" : "false",
+                  inaReady ? "true" : "false",
+                  SAMPLING_FREQ_HZ);
     setupWiFi();
 }
 
@@ -457,26 +487,19 @@ void loop() {
 
     digitalWrite(PIN_STATUS_LED, mqttClient.isConnected() ? HIGH : LOW);
 
-    if (millis() - lastTelemetryMs >= TELEMETRY_INTERVAL_MS) {
-        lastTelemetryMs = millis();
+    uint32_t now = millis();
+    if (now - lastUsbStreamMs >= USB_STREAM_INTERVAL_MS) {
+        lastUsbStreamMs = now;
         bool prevAlarm = alarmState;
 
         readPowerMetrics();
         acquireAndAnalyzeVibration();
-
-        Serial.printf(
-            "[EDGE] RMS=%.4fg | Top3=[%.1fHz(%.2f), %.1fHz(%.2f), %.1fHz(%.2f)] | "
-            "Bus=%.2fV I=%.1fmA | Motor=%s(PWM=%u) | %s | MQTT=%s\n",
-            lastRmsG,
-            topFreqHz[0], topMag[0],
-            topFreqHz[1], topMag[1],
-            topFreqHz[2], topMag[2],
-            busVoltageV, currentMa,
-            motorState ? "ON" : "OFF", motorPwm,
-            lastStatus,
-            mqttClient.isConnected() ? "UP" : "DOWN");
+        streamUsbFrame();
 
         bool justTripped = (!prevAlarm && alarmState);
-        publishTelemetry(justTripped);
+        if (justTripped || (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS)) {
+            lastTelemetryMs = now;
+            publishTelemetry(justTripped);
+        }
     }
 }

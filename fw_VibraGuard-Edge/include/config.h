@@ -33,12 +33,13 @@ constexpr uint8_t  MOTOR_DEFAULT_PWM = 128;    // Tune via Serial/MQTT "PWM:<0-2
 // ============================================================
 // SparkFun LSM6DSO & Edge FFT / RMS Configuration
 // ============================================================
-constexpr uint16_t FFT_SAMPLES      = 256;
-constexpr double   SAMPLING_FREQ_HZ = 500.0;   // 2000 us/sample -> Nyquist 250 Hz, bin 1.95 Hz
+constexpr uint16_t FFT_SAMPLES      = 1024;
+constexpr double   SAMPLING_FREQ_HZ = 6660.0;  // Max LSM6DSO ODR (6.66 kHz) -> Nyquist 3330 Hz
 constexpr uint32_t SAMPLE_PERIOD_US = static_cast<uint32_t>(1000000.0 / SAMPLING_FREQ_HZ);
 constexpr uint8_t  ACCEL_RANGE_G    = 4;       // +/- 4g
-constexpr uint16_t ACCEL_ODR_HZ     = 833;     // Internal ODR >= sampling rate
+constexpr uint16_t ACCEL_ODR_HZ     = 6660;    // Hardware max ODR (6.66 kHz)
 constexpr uint8_t  TOP_FFT_PEAKS    = 3;       // Log top 3 dominant vibration frequencies
+constexpr double   ACCEL_SENS_G_LSB = 0.000122; // +/-4g sensitivity: 0.122 mg/LSB
 
 // ============================================================
 // Edge Protection Thresholds (Tune after baseline test)
@@ -60,5 +61,6 @@ constexpr char     DEFAULT_PASSKEY[]  = "vibraguard-passkey";
 constexpr char TOPIC_TELEMETRY[] = "vibraguard/node01/telemetry";
 constexpr char TOPIC_COMMAND[]   = "vibraguard/node01/command";
 
-constexpr uint32_t TELEMETRY_INTERVAL_MS = 1000;
-constexpr uint32_t WIFI_PORTAL_TIMEOUT_S = 60;
+constexpr uint32_t USB_STREAM_INTERVAL_MS = 250;  // 4 Hz USB real-time chart refresh
+constexpr uint32_t TELEMETRY_INTERVAL_MS  = 1000; // 1 Hz MQTT cloud telemetry
+constexpr uint32_t WIFI_PORTAL_TIMEOUT_S  = 60;
