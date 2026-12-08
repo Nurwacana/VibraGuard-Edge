@@ -47,12 +47,14 @@ struct RuntimeConfig {
     bool     enFusion;
     bool     enOvercurrent;
     bool     enStall;
+    bool     enCurrAnom;
     double   baseWarnMult;
     double   baseDangerMult;
     double   crestWarn;
     double   crestDanger;
     double   fusionMult;
     double   overcurrentMa;
+    double   currAnomMult;
     bool     calibValid;
     float    baseRms[CALIB_STEPS];
     float    baseCurr[CALIB_STEPS];
@@ -385,8 +387,23 @@ void acquireAndAnalyzeVibration() {
         }
     }
 
+    // 7. Current Anomaly Detection (vs Calibrated 0-100% Baseline Current)
+    if (cfg.enCurrAnom && cfg.calibValid && inaReady && motorState && currentAppliedPwm >= 40) {
+        float pct = (currentAppliedPwm / 255.0f) * (CALIB_STEPS - 1);
+        uint8_t idx0 = static_cast<uint8_t>(floorf(pct));
+        uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
+        float frac = pct - idx0;
+        double expCurr = cfg.baseCurr[idx0] * (1.0f - frac) + cfg.baseCurr[idx1] * frac;
+        double absCurr = fabsf(currentMa);
+        bool tooHigh = absCurr >= max(expCurr * cfg.currAnomMult, expCurr + 120.0);
+        bool tooLow  = (expCurr > 120.0) && (absCurr < expCurr * 0.35);
+        if ((tooHigh || tooLow) && faultCode < 3) {
+            faultCode = 5; // CURRENT_ANOMALY
+        }
+    }
+
     lastStatusCode = faultCode;
-    static const char* const STATUS_NAMES[] = {"NORMAL", "WARNING", "DANGER", "OVERCURRENT", "MOTOR_STALL"};
+    static const char* const STATUS_NAMES[] = {"NORMAL", "WARNING", "DANGER", "OVERCURRENT", "MOTOR_STALL", "CURRENT_ANOMALY"};
     lastStatus = STATUS_NAMES[faultCode];
 
     if (faultCode >= 2) {
@@ -578,12 +595,14 @@ void handleCommandPayload(const String& payload) {
         if (doc["crst_d"].is<double>()) { cfg.crestDanger = constrain(doc["crst_d"].as<double>(), cfg.crestWarn, 30.0); cfgUpdated = true; }
         if (doc["fus_m"].is<double>()) { cfg.fusionMult = constrain(doc["fus_m"].as<double>(), 1.1, 10.0); cfgUpdated = true; }
         if (doc["oc_ma"].is<double>()) { cfg.overcurrentMa = constrain(doc["oc_ma"].as<double>(), 100.0, 5000.0); cfgUpdated = true; }
+        if (doc["ca_m"].is<double>()) { cfg.currAnomMult = constrain(doc["ca_m"].as<double>(), 1.1, 10.0); cfgUpdated = true; }
         if (doc["en_th"].is<bool>()) { cfg.enThresh = doc["en_th"].as<bool>(); cfgUpdated = true; }
         if (doc["en_base"].is<bool>()) { cfg.enBaseline = doc["en_base"].as<bool>(); cfgUpdated = true; }
         if (doc["en_crst"].is<bool>()) { cfg.enCrest = doc["en_crst"].as<bool>(); cfgUpdated = true; }
         if (doc["en_fus"].is<bool>()) { cfg.enFusion = doc["en_fus"].as<bool>(); cfgUpdated = true; }
         if (doc["en_oc"].is<bool>()) { cfg.enOvercurrent = doc["en_oc"].as<bool>(); cfgUpdated = true; }
         if (doc["en_stl"].is<bool>()) { cfg.enStall = doc["en_stl"].as<bool>(); cfgUpdated = true; }
+        if (doc["en_ca"].is<bool>()) { cfg.enCurrAnom = doc["en_ca"].as<bool>(); cfgUpdated = true; }
         if (cfgUpdated) {
             saveConfigToNvs();
             publishConfigToCloud();
@@ -700,12 +719,14 @@ void loadConfigFromNvs() {
     cfg.enFusion          = prefs.getBool("en_fus", false);
     cfg.enOvercurrent     = prefs.getBool("en_oc", true);
     cfg.enStall           = prefs.getBool("en_stl", true);
+    cfg.enCurrAnom        = prefs.getBool("en_ca", true);
     cfg.baseWarnMult      = prefs.getDouble("b_wm", BASE_WARN_MULT);
     cfg.baseDangerMult    = prefs.getDouble("b_dm", BASE_DANGER_MULT);
     cfg.crestWarn         = prefs.getDouble("c_w", CREST_WARN_LIMIT);
     cfg.crestDanger       = prefs.getDouble("c_d", CREST_DANGER_LIMIT);
     cfg.fusionMult        = prefs.getDouble("f_m", FUSION_MULT);
     cfg.overcurrentMa     = prefs.getDouble("oc_ma", OVERCURRENT_MA);
+    cfg.currAnomMult      = prefs.getDouble("ca_m", CURR_ANOM_MULT);
     cfg.calibValid        = prefs.getBool("cal_ok", false);
     if (cfg.calibValid) {
         prefs.getBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
@@ -740,12 +761,14 @@ void saveConfigToNvs() {
     prefs.putBool("en_fus", cfg.enFusion);
     prefs.putBool("en_oc", cfg.enOvercurrent);
     prefs.putBool("en_stl", cfg.enStall);
+    prefs.putBool("en_ca", cfg.enCurrAnom);
     prefs.putDouble("b_wm", cfg.baseWarnMult);
     prefs.putDouble("b_dm", cfg.baseDangerMult);
     prefs.putDouble("c_w", cfg.crestWarn);
     prefs.putDouble("c_d", cfg.crestDanger);
     prefs.putDouble("f_m", cfg.fusionMult);
     prefs.putDouble("oc_ma", cfg.overcurrentMa);
+    prefs.putDouble("ca_m", cfg.currAnomMult);
     prefs.putBool("cal_ok", cfg.calibValid);
     prefs.putBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
     prefs.putBytes("b_cur", cfg.baseCurr, sizeof(cfg.baseCurr));
@@ -814,13 +837,14 @@ void publishConfigToCloud() {
                     (cfg.enFusion ? 8 : 0) |
                     (cfg.enOvercurrent ? 16 : 0) |
                     (cfg.enStall ? 32 : 0) |
-                    (cfg.calibValid ? 64 : 0);
-    char buf[96];
-    snprintf(buf, sizeof(buf), "CFG#%.2f#%.2f#%u#%.1f#%.1f#%.1f#%.1f#%.1f#%.0f#%lu#%u",
+                    (cfg.calibValid ? 64 : 0) |
+                    (cfg.enCurrAnom ? 128 : 0);
+    char buf[112];
+    snprintf(buf, sizeof(buf), "CFG#%.2f#%.2f#%u#%.1f#%.1f#%.1f#%.1f#%.1f#%.0f#%lu#%u#%.1f",
              cfg.warnRmsG, cfg.dangerRmsG, cfg.dangerStreakLimit,
              cfg.baseWarnMult, cfg.baseDangerMult, cfg.crestWarn, cfg.crestDanger,
              cfg.fusionMult, cfg.overcurrentMa,
-             static_cast<unsigned long>(cfg.telemetryMs), flags);
+             static_cast<unsigned long>(cfg.telemetryMs), flags, cfg.currAnomMult);
     wsTelemetry.sendTXT(buf);
 }
 
@@ -842,12 +866,14 @@ void sendConfigToUsb() {
     doc["en_fus"] = cfg.enFusion;
     doc["en_oc"] = cfg.enOvercurrent;
     doc["en_stl"] = cfg.enStall;
+    doc["en_ca"] = cfg.enCurrAnom;
     doc["base_wm"] = cfg.baseWarnMult;
     doc["base_dm"] = cfg.baseDangerMult;
     doc["crst_w"] = cfg.crestWarn;
     doc["crst_d"] = cfg.crestDanger;
     doc["fus_m"] = cfg.fusionMult;
     doc["oc_ma"] = cfg.overcurrentMa;
+    doc["ca_m"] = cfg.currAnomMult;
     doc["calib"] = cfg.calibValid;
     doc["wifi_ssid"] = WiFi.SSID();
     doc["wifi_ip"] = WiFi.localIP().toString();
@@ -902,12 +928,14 @@ void applyUsbConfigJson(const String& jsonStr) {
     if (doc["en_fus"].is<bool>()) cfg.enFusion = doc["en_fus"].as<bool>();
     if (doc["en_oc"].is<bool>()) cfg.enOvercurrent = doc["en_oc"].as<bool>();
     if (doc["en_stl"].is<bool>()) cfg.enStall = doc["en_stl"].as<bool>();
+    if (doc["en_ca"].is<bool>()) cfg.enCurrAnom = doc["en_ca"].as<bool>();
     if (doc["base_wm"].is<double>()) cfg.baseWarnMult = constrain(doc["base_wm"].as<double>(), 1.1, 10.0);
     if (doc["base_dm"].is<double>()) cfg.baseDangerMult = constrain(doc["base_dm"].as<double>(), cfg.baseWarnMult, 20.0);
     if (doc["crst_w"].is<double>()) cfg.crestWarn = constrain(doc["crst_w"].as<double>(), 1.5, 20.0);
     if (doc["crst_d"].is<double>()) cfg.crestDanger = constrain(doc["crst_d"].as<double>(), cfg.crestWarn, 30.0);
     if (doc["fus_m"].is<double>()) cfg.fusionMult = constrain(doc["fus_m"].as<double>(), 1.1, 10.0);
     if (doc["oc_ma"].is<double>()) cfg.overcurrentMa = constrain(doc["oc_ma"].as<double>(), 100.0, 5000.0);
+    if (doc["ca_m"].is<double>()) cfg.currAnomMult = constrain(doc["ca_m"].as<double>(), 1.1, 10.0);
 
     saveConfigToNvs();
     Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Safe configuration saved to NVS!\"}"));

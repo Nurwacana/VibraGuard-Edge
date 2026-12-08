@@ -129,6 +129,7 @@
       <label class="sub"><input type="checkbox" id="enFusion"> Sensor Fusion (Getaran + Arus)</label>
       <label class="sub"><input type="checkbox" id="enOc" checked> Overcurrent</label>
       <label class="sub"><input type="checkbox" id="enStall" checked> Motor Stall</label>
+      <label class="sub"><input type="checkbox" id="enCa" checked> Current Anomaly</label>
     </div>
     <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:10px;">
       <label class="sub">Warn RMS (g)<input id="thWarn" type="number" step="0.05" min="0.05" class="btn" value="1.0" style="width:100%; text-align:left;"></label>
@@ -140,6 +141,7 @@
       <label class="sub">Crest Danger<input id="thCrstD" type="number" step="0.1" min="2.0" class="btn" value="6.0" style="width:100%; text-align:left;"></label>
       <label class="sub">Fusion Mult (x)<input id="thFusM" type="number" step="0.1" min="1.1" class="btn" value="1.6" style="width:100%; text-align:left;"></label>
       <label class="sub">Overcurrent (mA)<input id="thOcMa" type="number" step="50" min="100" class="btn" value="1500" style="width:100%; text-align:left;"></label>
+      <label class="sub">Curr Anom Mult (x)<input id="thCaM" type="number" step="0.1" min="1.1" class="btn" value="1.8" style="width:100%; text-align:left;"></label>
       <label class="sub">Interval iotku (ms)<input id="thTelMs" type="number" min="500" class="btn" value="1000" style="width:100%; text-align:left;"></label>
     </div>
   </section>
@@ -258,7 +260,7 @@
       const stIdx = Number((p >> 2n)  & 0x7n);
       const motor = Boolean((p >> 1n) & 0x1n);
       const alarm = Boolean(p & 0x1n);
-      const status = ["NORMAL", "WARNING", "DANGER", "OVERCURRENT", "MOTOR_STALL"][stIdx] || "NORMAL";
+      const status = ["NORMAL", "WARNING", "DANGER", "OVERCURRENT", "MOTOR_STALL", "CURRENT_ANOMALY"][stIdx] || "NORMAL";
       return { rms, vel, hz, vbus, curr, status, motor, alarm };
     }
 
@@ -282,6 +284,8 @@
       document.getElementById("enFusion").checked = Boolean(f & 8);
       document.getElementById("enOc").checked     = Boolean(f & 16);
       document.getElementById("enStall").checked  = Boolean(f & 32);
+      document.getElementById("enCa").checked     = Boolean(f & 128);
+      if (parts[12]) document.getElementById("thCaM").value = parts[12];
       document.getElementById("calibBadge").textContent = (f & 64) ? "(Terkalibrasi)" : "(Belum Kalibrasi)";
       document.getElementById("kpiRms").previousElementSibling.textContent = `Getaran RMS (Cutoff ${Number(parts[2]).toFixed(1)} g)`;
       addLog("Parameter NVS berhasil dimuat dari ESP32 via Cloud!");
@@ -303,7 +307,7 @@
       badge.textContent = d.status;
       badge.className = "badge " + (d.status === "NORMAL" ? "badge-ok" : d.status === "WARNING" ? "badge-warn" : "badge-danger");
 
-      const isFault = d.alarm || d.status === "DANGER" || d.status === "OVERCURRENT" || d.status === "MOTOR_STALL";
+      const isFault = d.alarm || d.status === "DANGER" || d.status === "OVERCURRENT" || d.status === "MOTOR_STALL" || d.status === "CURRENT_ANOMALY";
       if (!isFault) {
         faultDismissed = false;
         document.getElementById("faultModal").classList.remove("show");
@@ -311,7 +315,8 @@
         const descMap = {
           DANGER: "Getaran / Imbalance atau benturan melebihi batas aman! Motor dimatikan otomatis.",
           OVERCURRENT: "Arus motor (INA219) melebihi batas Overcurrent! Periksa beban atau hubung singkat.",
-          MOTOR_STALL: "Motor terdeteksi MACET (Stall): arus tinggi tetapi poros tidak bergetar/berputar!"
+          MOTOR_STALL: "Motor terdeteksi MACET (Stall): arus tinggi tetapi poros tidak bergetar/berputar!",
+          CURRENT_ANOMALY: "Arus motor menyimpang jauh dari baseline normal pada kecepatan PWM ini!"
         };
         document.getElementById("faultTitle").textContent = "MASALAH MOTOR: " + d.status;
         document.getElementById("faultDesc").textContent = descMap[d.status] || "Proteksi darurat aktif (Auto-Cutoff).";
@@ -447,7 +452,7 @@
       }
     });
 
-    ["enThresh", "enBase", "enCrest", "enFusion", "enOc", "enStall"].forEach(id => {
+    ["enThresh", "enBase", "enCrest", "enFusion", "enOc", "enStall", "enCa"].forEach(id => {
       document.getElementById(id).addEventListener("change", () => {
         if (!wsCmd || wsCmd.readyState !== WebSocket.OPEN) return;
         const payload = {
@@ -456,7 +461,8 @@
           en_crst: document.getElementById("enCrest").checked,
           en_fus: document.getElementById("enFusion").checked,
           en_oc: document.getElementById("enOc").checked,
-          en_stl: document.getElementById("enStall").checked
+          en_stl: document.getElementById("enStall").checked,
+          en_ca: document.getElementById("enCa").checked
         };
         wsCmd.send(JSON.stringify(payload));
         addLog("TX Method Toggles (00870) -> " + JSON.stringify(payload));
@@ -475,13 +481,15 @@
         crst_d: Number(document.getElementById("thCrstD").value),
         fus_m: Number(document.getElementById("thFusM").value),
         oc_ma: Number(document.getElementById("thOcMa").value),
+        ca_m: Number(document.getElementById("thCaM").value),
         tel_ms: Number(document.getElementById("thTelMs").value),
         en_th: document.getElementById("enThresh").checked,
         en_base: document.getElementById("enBase").checked,
         en_crst: document.getElementById("enCrest").checked,
         en_fus: document.getElementById("enFusion").checked,
         en_oc: document.getElementById("enOc").checked,
-        en_stl: document.getElementById("enStall").checked
+        en_stl: document.getElementById("enStall").checked,
+        en_ca: document.getElementById("enCa").checked
       };
       const str = JSON.stringify(payload);
       wsCmd.send(str);
