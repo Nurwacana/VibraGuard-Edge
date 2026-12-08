@@ -42,6 +42,7 @@ uint8_t dangerStreak = 0;
 
 // Vibration Metrics
 double lastRmsG = 0.0;
+double lastVelRmsMmS = 0.0; // ISO 10816 / 20816 Velocity RMS (mm/s)
 double topFreqHz[TOP_FFT_PEAKS] = {0.0};
 double topMag[TOP_FFT_PEAKS] = {0.0};
 const char* lastStatus = "NORMAL";
@@ -196,15 +197,9 @@ void acquireAndAnalyzeVibration() {
     }
     lastRmsG = sqrt(sumSq / FFT_SAMPLES);
 
-    // Downsample the 96 newest AC samples into 32 preview points (3:1 peak-preserving)
+    // 1:1 newest 28 AC samples for crisp waveform
     for (uint8_t p = 0; p < WAVE_PREVIEW_POINTS; p++) {
-        double peak = 0.0;
-        uint16_t baseIdx = keepCount + (p * 3);
-        for (uint8_t j = 0; j < 3; j++) {
-            double v = vReal[baseIdx + j];
-            if (fabs(v) > fabs(peak)) peak = v;
-        }
-        wavePreview[p] = static_cast<float>(peak);
+        wavePreview[p] = static_cast<float>(vReal[keepCount + p]);
     }
 
     // Compute FFT & normalize magnitudes to true acceleration (g)
@@ -212,9 +207,18 @@ void acquireAndAnalyzeVibration() {
     FFT.compute(FFTDirection::Forward);
     FFT.complexToMagnitude();
     const double normFactor = static_cast<double>(FFT_SAMPLES) * 0.5;
+    const double binHz = SAMPLING_FREQ_HZ / static_cast<double>(FFT_SAMPLES);
+    double velSumSq = 0.0;
     for (uint16_t i = 0; i < FFT_SAMPLES / 2; i++) {
         vReal[i] /= normFactor;
+        double f = i * binHz;
+        // Integrate acceleration (g) -> velocity (mm/s) over 5..830 Hz ISO band
+        if (f >= 5.0) {
+            double vPeak = (vReal[i] * GRAVITY_MM_S2) / (2.0 * PI * f);
+            velSumSq += 0.5 * vPeak * vPeak;
+        }
     }
+    lastVelRmsMmS = sqrt(velSumSq);
     extractTopFftPeaks();
 
     // Local Edge Classification & Auto-Protection (Soal 3b)
@@ -247,6 +251,7 @@ void streamUsbFrame() {
     doc["fs"] = SAMPLING_FREQ_HZ;
     doc["n"] = FFT_SAMPLES;
     doc["rms"] = round(lastRmsG * 10000.0) / 10000.0;
+    doc["vel"] = round(lastVelRmsMmS * 100.0) / 100.0;
     doc["status"] = lastStatus;
     doc["motor"] = motorState;
     doc["rev"] = motorReverse;
@@ -352,6 +357,7 @@ void publishTelemetry(bool criticalAlert = false) {
     JsonDocument doc;
     doc["device"] = MQTT_DEVICE_ID;
     doc["rms"] = round(lastRmsG * 10000.0) / 10000.0;
+    doc["vel_mms"] = round(lastVelRmsMmS * 100.0) / 100.0;
     doc["peak_hz"] = round(topFreqHz[0] * 100.0) / 100.0;
     doc["peak_mag"] = round(topMag[0] * 1000.0) / 1000.0;
 
