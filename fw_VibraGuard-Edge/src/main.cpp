@@ -69,6 +69,8 @@ void runBaselineCalibration();
 bool motorState = false;
 bool motorReverse = false;
 uint8_t motorPwm = MOTOR_DEFAULT_PWM;
+uint8_t currentAppliedPwm = 0;
+uint32_t lastRampMs = 0;
 bool alarmState = false;
 uint8_t dangerStreak = 0;
 
@@ -89,19 +91,44 @@ uint32_t lastUsbStreamMs = 0;
 uint32_t lastTelemetryMs = 0;
 
 // ============================================================
-// BTN7970B Motor Driver & Alarm Helpers
+// BTN7970B Motor Driver & Alarm Helpers (with Soft-Start Ramp)
 // ============================================================
-void applyActuators() {
-    if (motorState && !alarmState) {
+void applyActuators(bool immediateStop = false) {
+    uint8_t targetPwm = (motorState && !alarmState) ? motorPwm : 0;
+    if (immediateStop || alarmState) {
+        currentAppliedPwm = 0;
+    }
+    if (currentAppliedPwm > 0 || (motorState && !alarmState)) {
         digitalWrite(PIN_MOTOR_DIR1, motorReverse ? LOW : HIGH);
         digitalWrite(PIN_MOTOR_DIR2, motorReverse ? HIGH : LOW);
-        ledcWrite(PWM_CHANNEL, motorPwm);
     } else {
         digitalWrite(PIN_MOTOR_DIR1, LOW);
         digitalWrite(PIN_MOTOR_DIR2, LOW);
-        ledcWrite(PWM_CHANNEL, 0);
     }
+    ledcWrite(PWM_CHANNEL, currentAppliedPwm);
     digitalWrite(PIN_BUZZER, alarmState ? HIGH : LOW);
+    (void)targetPwm;
+}
+
+void updateMotorRamp() {
+    if (alarmState) {
+        if (currentAppliedPwm != 0) applyActuators(true);
+        return;
+    }
+    uint32_t now = millis();
+    if (now - lastRampMs < 15) return; // Smooth ~15ms per step (~0.75s full 0->255 ramp)
+    lastRampMs = now;
+
+    uint8_t targetPwm = motorState ? motorPwm : 0;
+    if (currentAppliedPwm == targetPwm) return;
+
+    const uint8_t step = 5;
+    if (currentAppliedPwm < targetPwm) {
+        currentAppliedPwm = (targetPwm - currentAppliedPwm > step) ? (currentAppliedPwm + step) : targetPwm;
+    } else {
+        currentAppliedPwm = (currentAppliedPwm - targetPwm > step) ? (currentAppliedPwm - step) : targetPwm;
+    }
+    applyActuators();
 }
 
 void setMotor(bool on, const char* source) {
@@ -312,7 +339,7 @@ void acquireAndAnalyzeVibration() {
         if (dangerStreak >= cfg.dangerStreakLimit && !alarmState) {
             alarmState = true;
             motorState = false;
-            applyActuators();
+            applyActuators(true); // Immediate emergency cutoff!
             Serial.println(F("{\"type\":\"log\",\"msg\":\"[EDGE PROTECTION] DANGER anomaly! BTN7970B AUTO-CUTOFF & Alarm ON.\"}"));
         }
     } else if (sev == 1) {
@@ -655,31 +682,53 @@ void saveConfigToNvs() {
 }
 
 void runBaselineCalibration() {
-    Serial.println(F("{\"type\":\"log\",\"msg\":\"[CALIB] Starting 0-100% PWM baseline sweep...\"}"));
+    Serial.println(F("{\"type\":\"log\",\"msg\":\"[CALIB] Starting 0-100% PWM baseline sweep (with ramp & settle)...\"}"));
     alarmState = false;
     dangerStreak = 0;
     uint8_t savedPwm = motorPwm;
+    bool savedState = motorState;
 
     for (uint8_t s = 0; s < CALIB_STEPS; s++) {
         uint8_t pwmVal = static_cast<uint8_t>(round((s * 255.0) / (CALIB_STEPS - 1)));
         motorState = (pwmVal > 0);
         motorPwm = pwmVal;
-        applyActuators();
-        delay(550); // Let motor speed settle
 
-        // Acquire 256 samples for clean baseline average at this step
-        readPowerMetrics();
-        acquireAndAnalyzeVibration();
-        cfg.baseRms[s] = static_cast<float>(lastRmsG);
-        cfg.baseCurr[s] = fabsf(currentMa);
+        // 1. Ramp smoothly to target PWM
+        while (currentAppliedPwm != (motorState ? motorPwm : 0)) {
+            updateMotorRamp();
+            delay(5);
+        }
+
+        // 2. Wait 1.5s for RPM & INA219 inrush current to fully settle
+        delay(1500);
+
+        // 3. Average 3 consecutive windows for clean baseline
+        double sumRms = 0.0;
+        double sumCurr = 0.0;
+        for (uint8_t avg = 0; avg < 3; avg++) {
+            readPowerMetrics();
+            acquireAndAnalyzeVibration();
+            sumRms += lastRmsG;
+            sumCurr += fabsf(currentMa);
+            delay(20);
+        }
+        cfg.baseRms[s] = static_cast<float>(sumRms / 3.0);
+        cfg.baseCurr[s] = static_cast<float>(sumCurr / 3.0);
 
         Serial.printf("{\"type\":\"log\",\"msg\":\"[CALIB] %u%% (PWM=%u): BaseRMS=%.4fg, BaseCurr=%.1fmA\"}\n",
                       s * 10, pwmVal, cfg.baseRms[s], cfg.baseCurr[s]);
     }
 
+    // Ramp back down smoothly to 0
     motorState = false;
+    while (currentAppliedPwm != 0) {
+        updateMotorRamp();
+        delay(5);
+    }
     motorPwm = savedPwm;
+    motorState = savedState;
     applyActuators();
+
     cfg.calibValid = true;
     saveConfigToNvs();
     Serial.println(F("{\"type\":\"log\",\"msg\":\"[CALIB] Baseline calibration saved to NVS Flash!\"}"));
@@ -753,8 +802,7 @@ void applyUsbConfigJson(const String& jsonStr) {
     }
     if (doc["def_pwm"].is<int>()) {
         cfg.defaultPwm = static_cast<uint8_t>(constrain(doc["def_pwm"].as<int>(), 0, 255));
-        motorPwm = cfg.defaultPwm;
-        applyActuators();
+        // Keep current running motorPwm untouched; def_pwm applies on next boot
     }
     if (doc["en_th"].is<bool>()) cfg.enThresh = doc["en_th"].as<bool>();
     if (doc["en_base"].is<bool>()) cfg.enBaseline = doc["en_base"].as<bool>();
@@ -904,6 +952,7 @@ void setup() {
 
 void loop() {
     processSerialCommands();
+    updateMotorRamp();
 
     if (WiFi.status() == WL_CONNECTED) {
         wsTelemetry.loop();
