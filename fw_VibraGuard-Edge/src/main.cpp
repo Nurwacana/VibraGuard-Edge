@@ -45,11 +45,14 @@ struct RuntimeConfig {
     bool     enBaseline;
     bool     enCrest;
     bool     enFusion;
+    bool     enOvercurrent;
+    bool     enStall;
     double   baseWarnMult;
     double   baseDangerMult;
     double   crestWarn;
     double   crestDanger;
     double   fusionMult;
+    double   overcurrentMa;
     bool     calibValid;
     float    baseRms[CALIB_STEPS];
     float    baseCurr[CALIB_STEPS];
@@ -63,6 +66,7 @@ bool wsCommandConnected = false;
 // Forward declarations
 void saveConfigToNvs();
 void sendConfigToUsb();
+void publishConfigToCloud();
 void runBaselineCalibration();
 
 // Motor & Alarm State
@@ -80,6 +84,7 @@ double lastVelRmsMmS = 0.0; // ISO 10816 / 20816 Velocity RMS (mm/s)
 double lastCrestFactor = 1.0;
 double topFreqHz[TOP_FFT_PEAKS] = {0.0};
 double topMag[TOP_FFT_PEAKS] = {0.0};
+uint8_t lastStatusCode = 0; // 0=NORMAL, 1=WARNING, 2=DANGER, 3=OVERCURRENT, 4=MOTOR_STALL
 const char* lastStatus = "NORMAL";
 
 // Power Metrics (INA219)
@@ -289,37 +294,38 @@ void acquireAndAnalyzeVibration() {
     lastVelRmsMmS = sqrt(velSumSq);
     extractTopFftPeaks();
 
-    // Multi-Method Edge Anomaly Evaluation (0=NORMAL, 1=WARNING, 2=DANGER)
-    uint8_t sev = 0;
+    // Multi-Method Edge Anomaly & Fault Evaluation
+    // Codes: 0=NORMAL, 1=WARNING, 2=DANGER, 3=OVERCURRENT, 4=MOTOR_STALL
+    uint8_t faultCode = 0;
 
     // 1. Static Threshold Method
     if (cfg.enThresh) {
-        if (lastRmsG >= cfg.dangerRmsG) sev = max<uint8_t>(sev, 2);
-        else if (lastRmsG >= cfg.warnRmsG) sev = max<uint8_t>(sev, 1);
+        if (lastRmsG >= cfg.dangerRmsG) faultCode = 2;
+        else if (lastRmsG >= cfg.warnRmsG && faultCode < 1) faultCode = 1;
     }
 
     // 2. Calibrated 0-100% PWM Baseline Method
     if (cfg.enBaseline && cfg.calibValid && motorState) {
-        float pct = (motorPwm / 255.0f) * (CALIB_STEPS - 1);
+        float pct = (currentAppliedPwm / 255.0f) * (CALIB_STEPS - 1);
         uint8_t idx0 = static_cast<uint8_t>(floorf(pct));
         uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
         float frac = pct - idx0;
         double expRms = cfg.baseRms[idx0] * (1.0f - frac) + cfg.baseRms[idx1] * frac;
         double warnLim = max(expRms * cfg.baseWarnMult, expRms + 0.08);
         double dngLim  = max(expRms * cfg.baseDangerMult, expRms + 0.20);
-        if (lastRmsG >= dngLim) sev = max<uint8_t>(sev, 2);
-        else if (lastRmsG >= warnLim) sev = max<uint8_t>(sev, 1);
+        if (lastRmsG >= dngLim && faultCode < 2) faultCode = 2;
+        else if (lastRmsG >= warnLim && faultCode < 1) faultCode = 1;
     }
 
     // 3. Crest Factor Method (impacts / bearing / gear knocks)
     if (cfg.enCrest && motorState && lastRmsG > 0.02) {
-        if (lastCrestFactor >= cfg.crestDanger) sev = max<uint8_t>(sev, 2);
-        else if (lastCrestFactor >= cfg.crestWarn) sev = max<uint8_t>(sev, 1);
+        if (lastCrestFactor >= cfg.crestDanger && faultCode < 2) faultCode = 2;
+        else if (lastCrestFactor >= cfg.crestWarn && faultCode < 1) faultCode = 1;
     }
 
     // 4. Sensor Fusion (Vibration + INA219 Current)
     if (cfg.enFusion && cfg.calibValid && inaReady && motorState) {
-        float pct = (motorPwm / 255.0f) * (CALIB_STEPS - 1);
+        float pct = (currentAppliedPwm / 255.0f) * (CALIB_STEPS - 1);
         uint8_t idx0 = static_cast<uint8_t>(floorf(pct));
         uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
         float frac = pct - idx0;
@@ -327,12 +333,52 @@ void acquireAndAnalyzeVibration() {
         double expCurr = cfg.baseCurr[idx0] * (1.0f - frac) + cfg.baseCurr[idx1] * frac;
         if (lastRmsG > max(expRms * cfg.fusionMult, expRms + 0.05) &&
             fabsf(currentMa) > max(expCurr * cfg.fusionMult, expCurr + 120.0)) {
-            sev = max<uint8_t>(sev, 2);
+            if (faultCode < 2) faultCode = 2;
         }
     }
 
-    if (sev == 2) {
-        lastStatus = "DANGER";
+    // 5. Overcurrent Detection (INA219)
+    if (cfg.enOvercurrent && inaReady && motorState) {
+        double absCurr = fabsf(currentMa);
+        double ocLimit = cfg.overcurrentMa;
+        if (cfg.calibValid) {
+            float pct = (currentAppliedPwm / 255.0f) * (CALIB_STEPS - 1);
+            uint8_t idx0 = static_cast<uint8_t>(floorf(pct));
+            uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
+            float frac = pct - idx0;
+            double expCurr = cfg.baseCurr[idx0] * (1.0f - frac) + cfg.baseCurr[idx1] * frac;
+            ocLimit = min(ocLimit, max(expCurr * 2.2, expCurr + 350.0));
+        }
+        if (absCurr >= ocLimit) {
+            faultCode = 3; // OVERCURRENT
+        }
+    }
+
+    // 6. Motor Stall Detection (High PWM + High Current + Near-Zero Vibration)
+    if (cfg.enStall && inaReady && motorState && currentAppliedPwm >= STALL_MIN_PWM) {
+        double absCurr = fabsf(currentMa);
+        double minSpinVib = 0.015;
+        double stallCurr  = 350.0;
+        if (cfg.calibValid) {
+            float pct = (currentAppliedPwm / 255.0f) * (CALIB_STEPS - 1);
+            uint8_t idx0 = static_cast<uint8_t>(floorf(pct));
+            uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
+            float frac = pct - idx0;
+            double expRms  = cfg.baseRms[idx0] * (1.0f - frac) + cfg.baseRms[idx1] * frac;
+            double expCurr = cfg.baseCurr[idx0] * (1.0f - frac) + cfg.baseCurr[idx1] * frac;
+            minSpinVib = max(0.010, expRms * 0.35);
+            stallCurr  = max(250.0, expCurr * 1.5);
+        }
+        if (absCurr >= stallCurr && lastRmsG < minSpinVib) {
+            faultCode = 4; // MOTOR_STALL
+        }
+    }
+
+    lastStatusCode = faultCode;
+    static const char* const STATUS_NAMES[] = {"NORMAL", "WARNING", "DANGER", "OVERCURRENT", "MOTOR_STALL"};
+    lastStatus = STATUS_NAMES[faultCode];
+
+    if (faultCode >= 2) {
         if (dangerStreak < 255) {
             dangerStreak++;
         }
@@ -340,13 +386,9 @@ void acquireAndAnalyzeVibration() {
             alarmState = true;
             motorState = false;
             applyActuators(true); // Immediate emergency cutoff!
-            Serial.println(F("{\"type\":\"log\",\"msg\":\"[EDGE PROTECTION] DANGER anomaly! BTN7970B AUTO-CUTOFF & Alarm ON.\"}"));
+            Serial.printf("{\"type\":\"log\",\"msg\":\"[EDGE PROTECTION] %s! BTN7970B AUTO-CUTOFF & Alarm ON.\"}\n", lastStatus);
         }
-    } else if (sev == 1) {
-        lastStatus = "WARNING";
-        dangerStreak = 0;
     } else {
-        lastStatus = "NORMAL";
         dangerStreak = 0;
     }
 }
@@ -460,7 +502,11 @@ void handleCommandPayload(const String& payload) {
         }
     }
 
-    // 2. Fallback plain-text & manual commands (ON/OFF/1/0/REV/RESET/CALIBRATE/PWM/WARN/DANGER)
+    // 2. Fallback plain-text & manual commands (ON/OFF/1/0/REV/RESET/CALIBRATE/GET_CONFIG/PWM/WARN/DANGER)
+    if (cmd.equalsIgnoreCase("GET_CONFIG")) {
+        publishConfigToCloud();
+        return;
+    }
     if (cmd.equalsIgnoreCase("CALIBRATE")) {
         runBaselineCalibration();
         return;
@@ -502,6 +548,10 @@ void handleCommandPayload(const String& payload) {
     // 3. Fallback JSON commands (supports all parameters & actions remotely)
     JsonDocument doc;
     if (deserializeJson(doc, cmd) == DeserializationError::Ok) {
+        if (doc["get_cfg"].is<bool>() && doc["get_cfg"].as<bool>()) {
+            publishConfigToCloud();
+            return;
+        }
         if (doc["calibrate"].is<bool>() && doc["calibrate"].as<bool>()) {
             runBaselineCalibration();
             return;
@@ -516,12 +566,16 @@ void handleCommandPayload(const String& payload) {
         if (doc["crst_w"].is<double>()) { cfg.crestWarn = constrain(doc["crst_w"].as<double>(), 1.5, 20.0); cfgUpdated = true; }
         if (doc["crst_d"].is<double>()) { cfg.crestDanger = constrain(doc["crst_d"].as<double>(), cfg.crestWarn, 30.0); cfgUpdated = true; }
         if (doc["fus_m"].is<double>()) { cfg.fusionMult = constrain(doc["fus_m"].as<double>(), 1.1, 10.0); cfgUpdated = true; }
+        if (doc["oc_ma"].is<double>()) { cfg.overcurrentMa = constrain(doc["oc_ma"].as<double>(), 100.0, 5000.0); cfgUpdated = true; }
         if (doc["en_th"].is<bool>()) { cfg.enThresh = doc["en_th"].as<bool>(); cfgUpdated = true; }
         if (doc["en_base"].is<bool>()) { cfg.enBaseline = doc["en_base"].as<bool>(); cfgUpdated = true; }
         if (doc["en_crst"].is<bool>()) { cfg.enCrest = doc["en_crst"].as<bool>(); cfgUpdated = true; }
         if (doc["en_fus"].is<bool>()) { cfg.enFusion = doc["en_fus"].as<bool>(); cfgUpdated = true; }
+        if (doc["en_oc"].is<bool>()) { cfg.enOvercurrent = doc["en_oc"].as<bool>(); cfgUpdated = true; }
+        if (doc["en_stl"].is<bool>()) { cfg.enStall = doc["en_stl"].as<bool>(); cfgUpdated = true; }
         if (cfgUpdated) {
             saveConfigToNvs();
+            publishConfigToCloud();
             Serial.println(F("{\"type\":\"log\",\"msg\":\"[IOTKU-JSON] Parameters updated & saved to NVS!\"}"));
         }
         if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
@@ -576,18 +630,18 @@ void publishTelemetry() {
 
     // 56-bit (7-byte) Binary Bit-Packing -> 12-char Base64 string:
     // [55..45] rms(11b, 0.01g) | [44..35] vel(10b, 0.1mm/s) | [34..25] hz(10b, 1Hz)
-    // [24..16] vbus(9b, 0.1V)  | [15..4]  curr(12b, 1mA)    | [3..2] st(2b) | [1] motor | [0] alarm
+    // [24..16] vbus(9b, 0.1V)  | [15..5]  curr(11b, 2mA)    | [4..2] st(3b: 0..4) | [1] motor | [0] alarm
     uint64_t rmsQ  = static_cast<uint64_t>(constrain(lround(lastRmsG * 100.0), 0L, 2047L));
     uint64_t velQ  = static_cast<uint64_t>(constrain(lround(lastVelRmsMmS * 10.0), 0L, 1023L));
     uint64_t hzQ   = static_cast<uint64_t>(constrain(lround(topFreqHz[0]), 0L, 1023L));
     uint64_t vbusQ = static_cast<uint64_t>(constrain(lround(busVoltageV * 10.0f), 0L, 511L));
-    uint64_t currQ = static_cast<uint64_t>(constrain(lround(fabsf(currentMa)), 0L, 4095L));
-    uint64_t stQ   = (lastStatus[0] == 'D') ? 2ULL : ((lastStatus[0] == 'W') ? 1ULL : 0ULL);
+    uint64_t currQ = static_cast<uint64_t>(constrain(lround(fabsf(currentMa) / 2.0f), 0L, 2047L));
+    uint64_t stQ   = static_cast<uint64_t>(lastStatusCode & 0x07);
     uint64_t mBit  = motorState ? 1ULL : 0ULL;
     uint64_t aBit  = alarmState ? 1ULL : 0ULL;
 
     uint64_t packed = (rmsQ << 45) | (velQ << 35) | (hzQ << 25) |
-                      (vbusQ << 16) | (currQ << 4) | (stQ << 2) | (mBit << 1) | aBit;
+                      (vbusQ << 16) | (currQ << 5) | (stQ << 2) | (mBit << 1) | aBit;
 
     uint8_t raw[7];
     for (int8_t i = 0; i < 7; i++) {
@@ -633,11 +687,14 @@ void loadConfigFromNvs() {
     cfg.enBaseline        = prefs.getBool("en_base", true);
     cfg.enCrest           = prefs.getBool("en_crst", true);
     cfg.enFusion          = prefs.getBool("en_fus", false);
+    cfg.enOvercurrent     = prefs.getBool("en_oc", true);
+    cfg.enStall           = prefs.getBool("en_stl", true);
     cfg.baseWarnMult      = prefs.getDouble("b_wm", BASE_WARN_MULT);
     cfg.baseDangerMult    = prefs.getDouble("b_dm", BASE_DANGER_MULT);
     cfg.crestWarn         = prefs.getDouble("c_w", CREST_WARN_LIMIT);
     cfg.crestDanger       = prefs.getDouble("c_d", CREST_DANGER_LIMIT);
     cfg.fusionMult        = prefs.getDouble("f_m", FUSION_MULT);
+    cfg.overcurrentMa     = prefs.getDouble("oc_ma", OVERCURRENT_MA);
     cfg.calibValid        = prefs.getBool("cal_ok", false);
     if (cfg.calibValid) {
         prefs.getBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
@@ -670,11 +727,14 @@ void saveConfigToNvs() {
     prefs.putBool("en_base", cfg.enBaseline);
     prefs.putBool("en_crst", cfg.enCrest);
     prefs.putBool("en_fus", cfg.enFusion);
+    prefs.putBool("en_oc", cfg.enOvercurrent);
+    prefs.putBool("en_stl", cfg.enStall);
     prefs.putDouble("b_wm", cfg.baseWarnMult);
     prefs.putDouble("b_dm", cfg.baseDangerMult);
     prefs.putDouble("c_w", cfg.crestWarn);
     prefs.putDouble("c_d", cfg.crestDanger);
     prefs.putDouble("f_m", cfg.fusionMult);
+    prefs.putDouble("oc_ma", cfg.overcurrentMa);
     prefs.putBool("cal_ok", cfg.calibValid);
     prefs.putBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
     prefs.putBytes("b_cur", cfg.baseCurr, sizeof(cfg.baseCurr));
@@ -735,6 +795,24 @@ void runBaselineCalibration() {
     sendConfigToUsb();
 }
 
+void publishConfigToCloud() {
+    if (!wsTelemetryConnected) return;
+    uint8_t flags = (cfg.enThresh ? 1 : 0) |
+                    (cfg.enBaseline ? 2 : 0) |
+                    (cfg.enCrest ? 4 : 0) |
+                    (cfg.enFusion ? 8 : 0) |
+                    (cfg.enOvercurrent ? 16 : 0) |
+                    (cfg.enStall ? 32 : 0) |
+                    (cfg.calibValid ? 64 : 0);
+    char buf[96];
+    snprintf(buf, sizeof(buf), "CFG#%.2f#%.2f#%u#%.1f#%.1f#%.1f#%.1f#%.1f#%.0f#%lu#%u",
+             cfg.warnRmsG, cfg.dangerRmsG, cfg.dangerStreakLimit,
+             cfg.baseWarnMult, cfg.baseDangerMult, cfg.crestWarn, cfg.crestDanger,
+             cfg.fusionMult, cfg.overcurrentMa,
+             static_cast<unsigned long>(cfg.telemetryMs), flags);
+    wsTelemetry.sendTXT(buf);
+}
+
 void sendConfigToUsb() {
     JsonDocument doc;
     doc["type"] = "config";
@@ -751,11 +829,14 @@ void sendConfigToUsb() {
     doc["en_base"] = cfg.enBaseline;
     doc["en_crst"] = cfg.enCrest;
     doc["en_fus"] = cfg.enFusion;
+    doc["en_oc"] = cfg.enOvercurrent;
+    doc["en_stl"] = cfg.enStall;
     doc["base_wm"] = cfg.baseWarnMult;
     doc["base_dm"] = cfg.baseDangerMult;
     doc["crst_w"] = cfg.crestWarn;
     doc["crst_d"] = cfg.crestDanger;
     doc["fus_m"] = cfg.fusionMult;
+    doc["oc_ma"] = cfg.overcurrentMa;
     doc["calib"] = cfg.calibValid;
     doc["wifi_ssid"] = WiFi.SSID();
     doc["wifi_ip"] = WiFi.localIP().toString();
@@ -808,11 +889,14 @@ void applyUsbConfigJson(const String& jsonStr) {
     if (doc["en_base"].is<bool>()) cfg.enBaseline = doc["en_base"].as<bool>();
     if (doc["en_crst"].is<bool>()) cfg.enCrest = doc["en_crst"].as<bool>();
     if (doc["en_fus"].is<bool>()) cfg.enFusion = doc["en_fus"].as<bool>();
+    if (doc["en_oc"].is<bool>()) cfg.enOvercurrent = doc["en_oc"].as<bool>();
+    if (doc["en_stl"].is<bool>()) cfg.enStall = doc["en_stl"].as<bool>();
     if (doc["base_wm"].is<double>()) cfg.baseWarnMult = constrain(doc["base_wm"].as<double>(), 1.1, 10.0);
     if (doc["base_dm"].is<double>()) cfg.baseDangerMult = constrain(doc["base_dm"].as<double>(), cfg.baseWarnMult, 20.0);
     if (doc["crst_w"].is<double>()) cfg.crestWarn = constrain(doc["crst_w"].as<double>(), 1.5, 20.0);
     if (doc["crst_d"].is<double>()) cfg.crestDanger = constrain(doc["crst_d"].as<double>(), cfg.crestWarn, 30.0);
     if (doc["fus_m"].is<double>()) cfg.fusionMult = constrain(doc["fus_m"].as<double>(), 1.1, 10.0);
+    if (doc["oc_ma"].is<double>()) cfg.overcurrentMa = constrain(doc["oc_ma"].as<double>(), 100.0, 5000.0);
 
     saveConfigToNvs();
     Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Safe configuration saved to NVS!\"}"));

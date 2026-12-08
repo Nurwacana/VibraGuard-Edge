@@ -57,6 +57,8 @@ constexpr double  CREST_DANGER_LIMIT  = 6.0;   // Crest Factor Danger (sharp imp
 constexpr double  BASE_WARN_MULT      = 2.0;   // Baseline RMS Warning multiplier
 constexpr double  BASE_DANGER_MULT    = 3.2;   // Baseline RMS Danger multiplier
 constexpr double  FUSION_MULT         = 1.6;   // Sensor Fusion (RMS & Current) multiplier
+constexpr double  OVERCURRENT_MA      = 1500.0;// Overcurrent cutoff threshold (mA)
+constexpr uint8_t STALL_MIN_PWM       = 80;    // Min PWM where stall detection applies
 constexpr uint8_t CALIB_STEPS         = 11;    // 0%, 10%, 20%, ..., 100% PWM sweep
 
 // ============================================================
