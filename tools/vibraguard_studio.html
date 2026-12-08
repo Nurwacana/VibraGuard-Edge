@@ -223,7 +223,7 @@
   </section>
 
   <script>
-    let port, reader, writer, keepReading = false, faultDismissed = false;
+    let port, reader, writer, keepReading = false, faultDismissed = false, faultModalShown = false;
     let latestFrame = null, rafScheduled = false;
     const csvRows = [["timestamp", "rms_g", "peak1_hz", "peak1_g", "vbus_v", "current_ma", "power_mw", "pwm", "motor", "status"]];
 
@@ -384,8 +384,10 @@
       const isFault = d.alarm || d.status === "DANGER" || d.status === "OVERCURRENT" || d.status === "MOTOR_STALL" || d.status === "CURRENT_ANOMALY";
       if (!isFault) {
         faultDismissed = false;
+        faultModalShown = false;
         document.getElementById("faultModal").classList.remove("show");
-      } else if (!faultDismissed) {
+      } else if (!faultDismissed && !faultModalShown) {
+        faultModalShown = true;
         const descMap = {
           DANGER: "Getaran / Imbalance atau benturan melebihi batas aman! Motor dimatikan otomatis.",
           OVERCURRENT: "Arus motor (INA219) melebihi batas Overcurrent! Periksa beban atau hubung singkat.",

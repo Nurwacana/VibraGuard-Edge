@@ -186,7 +186,7 @@
   </section>
 
   <script>
-    let wsTel = null, wsCmd = null, currentRev = false, faultDismissed = false;
+    let wsTel = null, wsCmd = null, currentRev = false, faultDismissed = false, faultModalShown = false;
     const MAX_PTS = 60;
     const labels = [], rmsArr = [], velArr = [], vbusArr = [], currArr = [];
 
@@ -310,8 +310,10 @@
       const isFault = d.alarm || d.status === "DANGER" || d.status === "OVERCURRENT" || d.status === "MOTOR_STALL" || d.status === "CURRENT_ANOMALY";
       if (!isFault) {
         faultDismissed = false;
+        faultModalShown = false;
         document.getElementById("faultModal").classList.remove("show");
-      } else if (!faultDismissed) {
+      } else if (!faultDismissed && !faultModalShown) {
+        faultModalShown = true;
         const descMap = {
           DANGER: "Getaran / Imbalance atau benturan melebihi batas aman! Motor dimatikan otomatis.",
           OVERCURRENT: "Arus motor (INA219) melebihi batas Overcurrent! Periksa beban atau hubung singkat.",
