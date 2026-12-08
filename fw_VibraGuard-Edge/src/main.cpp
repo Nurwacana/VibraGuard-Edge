@@ -60,6 +60,11 @@ bool shouldSaveConfig = false;
 bool wsTelemetryConnected = false;
 bool wsCommandConnected = false;
 
+// Forward declarations
+void saveConfigToNvs();
+void sendConfigToUsb();
+void runBaselineCalibration();
+
 // Motor & Alarm State
 bool motorState = false;
 bool motorReverse = false;
