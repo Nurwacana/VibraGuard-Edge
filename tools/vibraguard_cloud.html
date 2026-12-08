@@ -185,6 +185,18 @@
     <div id="logBox"></div>
   </section>
 
+  <div class="modal-backdrop" id="faultModal">
+    <div class="modal-box">
+      <h2 class="modal-title" id="faultTitle">MOTOR CUTOFF!</h2>
+      <p class="modal-desc" id="faultDesc">Terdeteksi anomali pada motor.</p>
+      <div class="modal-metrics" id="faultMetrics">-</div>
+      <div style="display:flex; gap:10px; justify-content:center;">
+        <button class="btn btn-warn" id="btnModalReset">RESET ALARM</button>
+        <button class="btn" id="btnModalClose">Tutup Sementara</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     let wsTel = null, wsCmd = null, currentRev = false, faultDismissed = false, faultModalShown = false;
     const MAX_PTS = 60;
@@ -498,16 +510,5 @@
       addLog(`TX Config (00870) -> ${str}`);
     });
   </script>
-  <div class="modal-backdrop" id="faultModal">
-    <div class="modal-box">
-      <h2 class="modal-title" id="faultTitle">MOTOR CUTOFF!</h2>
-      <p class="modal-desc" id="faultDesc">Terdeteksi anomali pada motor.</p>
-      <div class="modal-metrics" id="faultMetrics">-</div>
-      <div style="display:flex; gap:10px; justify-content:center;">
-        <button class="btn btn-warn" id="btnModalReset">RESET ALARM</button>
-        <button class="btn" id="btnModalClose">Tutup Sementara</button>
-      </div>
-    </div>
-  </div>
 </body>
 </html>
