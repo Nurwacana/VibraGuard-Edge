@@ -319,7 +319,7 @@
       badge.textContent = d.status;
       badge.className = "badge " + (d.status === "NORMAL" ? "badge-ok" : d.status === "WARNING" ? "badge-warn" : "badge-danger");
 
-      const isFault = d.alarm || d.status === "DANGER" || d.status === "OVERCURRENT" || d.status === "MOTOR_STALL" || d.status === "CURRENT_ANOMALY";
+      const isFault = Boolean(d.alarm);
       if (!isFault) {
         faultDismissed = false;
         faultModalShown = false;
