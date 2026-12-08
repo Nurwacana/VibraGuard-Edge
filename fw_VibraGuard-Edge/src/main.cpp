@@ -5,6 +5,7 @@
 #include <WiFiManager.h>
 #include <WebSocketsClient.h>
 #include <ArduinoJson.h>
+#include <mbedtls/base64.h>
 #include <SparkFunLSM6DSO.h>
 #include <Adafruit_INA219.h>
 #include <arduinoFFT.h>
@@ -400,16 +401,30 @@ void publishTelemetry() {
         return;
     }
 
-    // Ultra-compact '#'-delimited string: rms#vel_mms#peak_hz#vbus#curr_ma#status(N/W/D)
-    char payload[48];
-    snprintf(payload, sizeof(payload), "%.2f#%.1f#%.1f#%.1f#%.0f#%c",
-             lastRmsG,
-             lastVelRmsMmS,
-             topFreqHz[0],
-             busVoltageV,
-             currentMa,
-             lastStatus[0]);
-    wsTelemetry.sendTXT(payload);
+    // 56-bit (7-byte) Binary Bit-Packing -> 12-char Base64 string:
+    // [55..45] rms(11b, 0.01g) | [44..35] vel(10b, 0.1mm/s) | [34..25] hz(10b, 1Hz)
+    // [24..16] vbus(9b, 0.1V)  | [15..4]  curr(12b, 1mA)    | [3..2] st(2b) | [1] motor | [0] alarm
+    uint64_t rmsQ  = static_cast<uint64_t>(constrain(lround(lastRmsG * 100.0), 0L, 2047L));
+    uint64_t velQ  = static_cast<uint64_t>(constrain(lround(lastVelRmsMmS * 10.0), 0L, 1023L));
+    uint64_t hzQ   = static_cast<uint64_t>(constrain(lround(topFreqHz[0]), 0L, 1023L));
+    uint64_t vbusQ = static_cast<uint64_t>(constrain(lround(busVoltageV * 10.0f), 0L, 511L));
+    uint64_t currQ = static_cast<uint64_t>(constrain(lround(fabsf(currentMa)), 0L, 4095L));
+    uint64_t stQ   = (lastStatus[0] == 'D') ? 2ULL : ((lastStatus[0] == 'W') ? 1ULL : 0ULL);
+    uint64_t mBit  = motorState ? 1ULL : 0ULL;
+    uint64_t aBit  = alarmState ? 1ULL : 0ULL;
+
+    uint64_t packed = (rmsQ << 45) | (velQ << 35) | (hzQ << 25) |
+                      (vbusQ << 16) | (currQ << 4) | (stQ << 2) | (mBit << 1) | aBit;
+
+    uint8_t raw[7];
+    for (int8_t i = 0; i < 7; i++) {
+        raw[i] = static_cast<uint8_t>((packed >> ((6 - i) * 8)) & 0xFF);
+    }
+
+    unsigned char b64[16] = {0};
+    size_t outLen = 0;
+    mbedtls_base64_encode(b64, sizeof(b64), &outLen, raw, sizeof(raw));
+    wsTelemetry.sendTXT(reinterpret_cast<const char*>(b64));
 }
 
 void startWssClients() {

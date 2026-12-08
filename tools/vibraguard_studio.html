@@ -178,7 +178,7 @@
       <label class="sub">Telemetry ID<br><input id="cfgTid" class="btn" style="width:100%; text-align:left;" placeholder="00868"></label>
       <label class="sub">Command ID<br><input id="cfgCid" class="btn" style="width:100%; text-align:left;" placeholder="00870"></label>
       <label class="sub">Passkey<br><input id="cfgPass" class="btn" style="width:100%; text-align:left;" placeholder="123123"></label>
-      <label class="sub">Interval iotku (ms)<br><input id="cfgTelMs" type="number" min="500" class="btn" style="width:100%; text-align:left;" placeholder="2000"></label>
+      <label class="sub">Interval iotku (ms)<br><input id="cfgTelMs" type="number" min="500" class="btn" style="width:100%; text-align:left;" placeholder="1000"></label>
       <label class="sub">Warn RMS (g)<br><input id="cfgWarnG" type="number" step="0.05" min="0.05" class="btn" style="width:100%; text-align:left;" placeholder="1.0"></label>
       <label class="sub">Cutoff Danger RMS (g)<br><input id="cfgDngG" type="number" step="0.1" min="0.2" class="btn" style="width:100%; text-align:left;" placeholder="2.0"></label>
       <label class="sub">Danger Streak (frames)<br><input id="cfgStreak" type="number" min="1" max="100" class="btn" style="width:100%; text-align:left;" placeholder="10"></label>
@@ -478,6 +478,36 @@
         sendCmd("FACTORY_RESET");
       }
     });
+
+    document.getElementById("btnDecodeB64").addEventListener("click", () => {
+      try {
+        const bin = atob(document.getElementById("b64Input").value.trim());
+        if (bin.length !== 7) throw new Error("Harus tepat 7 byte (12 char Base64)");
+        let packed = 0n;
+        for (let i = 0; i < 7; i++) packed = (packed << 8n) | BigInt(bin.charCodeAt(i));
+        const rms   = Number((packed >> 45n) & 0x7FFn) / 100;
+        const vel   = Number((packed >> 35n) & 0x3FFn) / 10;
+        const hz    = Number((packed >> 25n) & 0x3FFn);
+        const vbus  = Number((packed >> 16n) & 0x1FFn) / 10;
+        const curr  = Number((packed >> 4n)  & 0xFFFn);
+        const stIdx = Number((packed >> 2n)  & 0x3n);
+        const motor = Boolean((packed >> 1n) & 0x1n);
+        const alarm = Boolean(packed & 0x1n);
+        const st    = ["NORMAL", "WARNING", "DANGER"][stIdx] || "?";
+        document.getElementById("b64Output").textContent =
+          `RMS=${rms.toFixed(2)}g | Vel=${vel.toFixed(1)}mm/s | Peak=${hz}Hz | Vbus=${vbus.toFixed(1)}V | I=${curr}mA | ${st} | Motor=${motor?"ON":"OFF"} | Alarm=${alarm?"ON":"OFF"}`;
+      } catch (e) {
+        document.getElementById("b64Output").textContent = "Error: " + e.message;
+      }
+    });
   </script>
+  <section class="card" style="margin-top:14px;">
+    <div class="kpi-label" style="margin-bottom:8px;">Decoder Bit-Packing iotku.org (7-Byte Base64 → Nilai Sensor)</div>
+    <div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">
+      <input id="b64Input" class="btn" style="min-width:220px; text-align:left;" placeholder="Tempel Base64 dari 00868 (12 char)">
+      <button class="btn btn-primary" id="btnDecodeB64">Decode</button>
+      <span class="sub" id="b64Output">-</span>
+    </div>
+  </section>
 </body>
 </html>
