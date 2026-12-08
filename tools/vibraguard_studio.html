@@ -349,15 +349,7 @@
       addLog("USB Serial disconnected");
     });
 
-    document.getElementById("btnOn").addEventListener("click", async () => {
-      const sliderEl = document.getElementById("pwmSlider");
-      if (Number(sliderEl.value) === 0) {
-        sliderEl.value = 128;
-        document.getElementById("pwmVal").textContent = "128";
-      }
-      await sendCmd("PWM:" + sliderEl.value);
-      await sendCmd("ON");
-    });
+    document.getElementById("btnOn").addEventListener("click", () => sendCmd("ON"));
     document.getElementById("btnOff").addEventListener("click", () => sendCmd("OFF"));
     document.getElementById("btnRev").addEventListener("click", () => sendCmd("REV"));
     document.getElementById("btnReset").addEventListener("click", () => sendCmd("RESET"));
