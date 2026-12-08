@@ -164,6 +164,30 @@
     </div>
   </section>
 
+  <section class="card" style="margin-top:14px;">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+      <div class="kpi-label">Pengaturan Parameter & Safe Configuration (NVS ESP32)</div>
+      <div style="display:flex; gap:8px;">
+        <button class="btn" id="btnLoadCfg" disabled>Muat dari ESP32</button>
+        <button class="btn btn-primary" id="btnSaveCfg" disabled>Simpan ke ESP32 (NVS)</button>
+        <button class="btn btn-danger" id="btnFactoryReset" disabled>Factory Reset</button>
+      </div>
+    </div>
+    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(175px, 1fr)); gap:10px;">
+      <label class="sub">iotku Host<br><input id="cfgHost" class="btn" style="width:100%; text-align:left;" placeholder="iotku.org"></label>
+      <label class="sub">Telemetry ID<br><input id="cfgTid" class="btn" style="width:100%; text-align:left;" placeholder="00868"></label>
+      <label class="sub">Command ID<br><input id="cfgCid" class="btn" style="width:100%; text-align:left;" placeholder="00870"></label>
+      <label class="sub">Passkey<br><input id="cfgPass" class="btn" style="width:100%; text-align:left;" placeholder="123123"></label>
+      <label class="sub">Interval iotku (ms)<br><input id="cfgTelMs" type="number" min="500" class="btn" style="width:100%; text-align:left;" placeholder="2000"></label>
+      <label class="sub">Warn RMS (g)<br><input id="cfgWarnG" type="number" step="0.05" min="0.05" class="btn" style="width:100%; text-align:left;" placeholder="1.0"></label>
+      <label class="sub">Cutoff Danger RMS (g)<br><input id="cfgDngG" type="number" step="0.1" min="0.2" class="btn" style="width:100%; text-align:left;" placeholder="2.0"></label>
+      <label class="sub">Danger Streak (frames)<br><input id="cfgStreak" type="number" min="1" max="100" class="btn" style="width:100%; text-align:left;" placeholder="10"></label>
+      <label class="sub">Default PWM (0-255)<br><input id="cfgDefPwm" type="number" min="0" max="255" class="btn" style="width:100%; text-align:left;" placeholder="128"></label>
+      <label class="sub">Wi-Fi SSID (opsional)<br><input id="cfgSsid" class="btn" style="width:100%; text-align:left;" placeholder="Kosongkan jika tetap"></label>
+      <label class="sub">Wi-Fi Password (opsional)<br><input id="cfgWifiPass" type="password" class="btn" style="width:100%; text-align:left;" placeholder="Kosongkan jika tetap"></label>
+    </div>
+  </section>
+
   <script>
     let port, reader, writer, keepReading = false;
     let latestFrame = null, rafScheduled = false;
@@ -268,10 +292,24 @@
     }
 
     function setControlsEnabled(enabled) {
-      ["btnDisconnect", "btnOn", "btnOff", "btnRev", "btnReset", "btn500", "pwmSlider"].forEach(id => {
+      ["btnDisconnect", "btnOn", "btnOff", "btnRev", "btnReset", "btn500", "pwmSlider", "btnLoadCfg", "btnSaveCfg", "btnFactoryReset"].forEach(id => {
         document.getElementById(id).disabled = !enabled;
       });
       document.getElementById("btnConnect").disabled = enabled;
+    }
+
+    function populateConfigForm(c) {
+      document.getElementById("cfgHost").value = c.host || "";
+      document.getElementById("cfgTid").value = c.tid || "";
+      document.getElementById("cfgCid").value = c.cid || "";
+      document.getElementById("cfgPass").value = c.passkey || "";
+      document.getElementById("cfgTelMs").value = c.tel_ms || 2000;
+      document.getElementById("cfgWarnG").value = c.warn_g || 1.0;
+      document.getElementById("cfgDngG").value = c.dng_g || 2.0;
+      document.getElementById("cfgStreak").value = c.streak || 10;
+      document.getElementById("cfgDefPwm").value = c.def_pwm ?? 128;
+      if (c.wifi_ssid) document.getElementById("cfgSsid").placeholder = "Aktif: " + c.wifi_ssid + " (" + (c.wifi_ip || "-") + ")";
+      addLog("Konfigurasi dimuat dari NVS ESP32");
     }
 
     async function sendCmd(cmd) {
@@ -352,6 +390,7 @@
         setControlsEnabled(true);
         document.getElementById("connText").textContent = `Status: Terhubung via USB (${baud} baud | ~60 FPS)`;
         addLog(`USB Serial connected @ ${baud} baud`);
+        await sendCmd("GET_CONFIG");
 
         const decoder = new TextDecoderStream();
         port.readable.pipeTo(decoder.writable);
@@ -370,6 +409,7 @@
             try {
               const msg = JSON.parse(line);
               if (msg.type === "frame") scheduleRender(msg);
+              else if (msg.type === "config") populateConfigForm(msg);
               else if (msg.type === "log" || msg.type === "boot") addLog(msg.msg || JSON.stringify(msg));
             } catch (_) {}
           }
@@ -410,6 +450,33 @@
       a.href = URL.createObjectURL(blob);
       a.download = `vibraguard_log_${Date.now()}.csv`;
       a.click();
+    });
+
+    document.getElementById("btnLoadCfg").addEventListener("click", () => sendCmd("GET_CONFIG"));
+    document.getElementById("btnSaveCfg").addEventListener("click", () => {
+      const payload = {
+        host: document.getElementById("cfgHost").value.trim(),
+        tid: document.getElementById("cfgTid").value.trim(),
+        cid: document.getElementById("cfgCid").value.trim(),
+        passkey: document.getElementById("cfgPass").value.trim(),
+        tel_ms: Number(document.getElementById("cfgTelMs").value),
+        warn_g: Number(document.getElementById("cfgWarnG").value),
+        dng_g: Number(document.getElementById("cfgDngG").value),
+        streak: Number(document.getElementById("cfgStreak").value),
+        def_pwm: Number(document.getElementById("cfgDefPwm").value)
+      };
+      const ssid = document.getElementById("cfgSsid").value.trim();
+      const wpass = document.getElementById("cfgWifiPass").value;
+      if (ssid.length > 0) {
+        payload.wifi_ssid = ssid;
+        payload.wifi_pass = wpass;
+      }
+      sendCmd("SET_CONFIG:" + JSON.stringify(payload));
+    });
+    document.getElementById("btnFactoryReset").addEventListener("click", () => {
+      if (confirm("Reset semua konfigurasi NVS dan Wi-Fi ke default pabrik lalu restart ESP32?")) {
+        sendCmd("FACTORY_RESET");
+      }
     });
   </script>
 </body>

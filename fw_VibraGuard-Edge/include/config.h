@@ -63,5 +63,5 @@ constexpr char     DEFAULT_PASSKEY[]    = "123123";  // Account passkey
 
 constexpr uint32_t USB_BAUD_RATE          = 921600;  // Max stable USB-UART baud (~50 FPS)
 constexpr uint32_t USB_STREAM_INTERVAL_MS = 0;       // Free-running ~59 FPS sliding window
-constexpr uint32_t TELEMETRY_INTERVAL_MS  = 1000;    // 1 Hz iotku.org WSS publish
+constexpr uint32_t TELEMETRY_INTERVAL_MS  = 2000;    // 2 seconds iotku.org WSS publish
 constexpr uint32_t WIFI_PORTAL_TIMEOUT_S  = 20;

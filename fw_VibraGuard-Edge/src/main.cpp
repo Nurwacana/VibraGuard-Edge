@@ -29,7 +29,20 @@ WebSocketsClient wsTelemetry;
 WebSocketsClient wsCommand;
 Preferences prefs;
 
-char iotkuPasskey[48] = {0};
+// Runtime-Configurable Parameters (Persisted in NVS)
+struct RuntimeConfig {
+    char     iotkuHost[64];
+    char     telemetryId[16];
+    char     commandId[16];
+    char     passkey[48];
+    uint32_t telemetryMs;
+    double   warnRmsG;
+    double   dangerRmsG;
+    uint8_t  dangerStreakLimit;
+    uint8_t  defaultPwm;
+};
+
+RuntimeConfig cfg;
 bool shouldSaveConfig = false;
 bool wsTelemetryConnected = false;
 bool wsCommandConnected = false;
@@ -222,18 +235,18 @@ void acquireAndAnalyzeVibration() {
     extractTopFftPeaks();
 
     // Local Edge Classification & Auto-Protection (Soal 3b)
-    if (lastRmsG >= DANGER_RMS_G) {
+    if (lastRmsG >= cfg.dangerRmsG) {
         lastStatus = "DANGER";
         if (dangerStreak < 255) {
             dangerStreak++;
         }
-        if (dangerStreak >= DANGER_STREAK_LIMIT && !alarmState) {
+        if (dangerStreak >= cfg.dangerStreakLimit && !alarmState) {
             alarmState = true;
             motorState = false;
             applyActuators();
             Serial.println(F("{\"type\":\"log\",\"msg\":\"[EDGE PROTECTION] DANGER vibration! BTN7970B AUTO-CUTOFF & Alarm ON.\"}"));
         }
-    } else if (lastRmsG >= WARN_RMS_G) {
+    } else if (lastRmsG >= cfg.warnRmsG) {
         lastStatus = "WARNING";
         dangerStreak = 0;
     } else {
@@ -403,6 +416,136 @@ void publishTelemetry() {
     wsTelemetry.sendTXT(out);
 }
 
+void startWssClients() {
+    String telemetryUrl = "/?idsensor=" + String(cfg.telemetryId) + "&passkey=" + String(cfg.passkey);
+    String commandUrl   = "/?idsensor=" + String(cfg.commandId)   + "&passkey=" + String(cfg.passkey);
+
+    wsTelemetry.disconnect();
+    wsCommand.disconnect();
+    wsTelemetryConnected = false;
+    wsCommandConnected = false;
+
+    wsTelemetry.beginSSL(cfg.iotkuHost, IOTKU_WSS_PORT, telemetryUrl.c_str());
+    wsTelemetry.onEvent(onTelemetryWsEvent);
+    wsTelemetry.setReconnectInterval(5000);
+
+    wsCommand.beginSSL(cfg.iotkuHost, IOTKU_WSS_PORT, commandUrl.c_str());
+    wsCommand.onEvent(onCommandWsEvent);
+    wsCommand.setReconnectInterval(5000);
+}
+
+void loadConfigFromNvs() {
+    prefs.begin("vibraguard", true);
+    strlcpy(cfg.iotkuHost, prefs.getString("host", IOTKU_HOST).c_str(), sizeof(cfg.iotkuHost));
+    strlcpy(cfg.telemetryId, prefs.getString("tid", IOTKU_TELEMETRY_ID).c_str(), sizeof(cfg.telemetryId));
+    strlcpy(cfg.commandId, prefs.getString("cid", IOTKU_COMMAND_ID).c_str(), sizeof(cfg.commandId));
+    strlcpy(cfg.passkey, prefs.getString("passkey", DEFAULT_PASSKEY).c_str(), sizeof(cfg.passkey));
+    cfg.telemetryMs       = prefs.getUInt("tel_ms", TELEMETRY_INTERVAL_MS);
+    cfg.warnRmsG          = prefs.getDouble("warn_g", WARN_RMS_G);
+    cfg.dangerRmsG        = prefs.getDouble("dng_g", DANGER_RMS_G);
+    cfg.dangerStreakLimit = prefs.getUChar("streak", DANGER_STREAK_LIMIT);
+    cfg.defaultPwm        = prefs.getUChar("def_pwm", MOTOR_DEFAULT_PWM);
+    prefs.end();
+
+    if (cfg.telemetryMs < 500) cfg.telemetryMs = 2000;
+    if (cfg.warnRmsG < 0.05 || cfg.warnRmsG > 15.0) cfg.warnRmsG = WARN_RMS_G;
+    if (cfg.dangerRmsG < cfg.warnRmsG || cfg.dangerRmsG > 16.0) cfg.dangerRmsG = DANGER_RMS_G;
+    if (cfg.dangerStreakLimit < 1) cfg.dangerStreakLimit = 1;
+    motorPwm = cfg.defaultPwm;
+}
+
+void saveConfigToNvs() {
+    prefs.begin("vibraguard", false);
+    prefs.putString("host", cfg.iotkuHost);
+    prefs.putString("tid", cfg.telemetryId);
+    prefs.putString("cid", cfg.commandId);
+    prefs.putString("passkey", cfg.passkey);
+    prefs.putUInt("tel_ms", cfg.telemetryMs);
+    prefs.putDouble("warn_g", cfg.warnRmsG);
+    prefs.putDouble("dng_g", cfg.dangerRmsG);
+    prefs.putUChar("streak", cfg.dangerStreakLimit);
+    prefs.putUChar("def_pwm", cfg.defaultPwm);
+    prefs.end();
+}
+
+void sendConfigToUsb() {
+    JsonDocument doc;
+    doc["type"] = "config";
+    doc["host"] = cfg.iotkuHost;
+    doc["tid"] = cfg.telemetryId;
+    doc["cid"] = cfg.commandId;
+    doc["passkey"] = cfg.passkey;
+    doc["tel_ms"] = cfg.telemetryMs;
+    doc["warn_g"] = cfg.warnRmsG;
+    doc["dng_g"] = cfg.dangerRmsG;
+    doc["streak"] = cfg.dangerStreakLimit;
+    doc["def_pwm"] = cfg.defaultPwm;
+    doc["wifi_ssid"] = WiFi.SSID();
+    doc["wifi_ip"] = WiFi.localIP().toString();
+    serializeJson(doc, Serial);
+    Serial.println();
+}
+
+void applyUsbConfigJson(const String& jsonStr) {
+    JsonDocument doc;
+    if (deserializeJson(doc, jsonStr) != DeserializationError::Ok) {
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Error: Invalid JSON\"}"));
+        return;
+    }
+
+    bool wssChanged = false;
+    if (doc["host"].is<const char*>() && strlen(doc["host"]) > 0) {
+        strlcpy(cfg.iotkuHost, doc["host"], sizeof(cfg.iotkuHost));
+        wssChanged = true;
+    }
+    if (doc["tid"].is<const char*>() && strlen(doc["tid"]) > 0) {
+        strlcpy(cfg.telemetryId, doc["tid"], sizeof(cfg.telemetryId));
+        wssChanged = true;
+    }
+    if (doc["cid"].is<const char*>() && strlen(doc["cid"]) > 0) {
+        strlcpy(cfg.commandId, doc["cid"], sizeof(cfg.commandId));
+        wssChanged = true;
+    }
+    if (doc["passkey"].is<const char*>()) {
+        strlcpy(cfg.passkey, doc["passkey"], sizeof(cfg.passkey));
+        wssChanged = true;
+    }
+    if (doc["tel_ms"].is<uint32_t>()) {
+        uint32_t v = doc["tel_ms"].as<uint32_t>();
+        cfg.telemetryMs = (v < 500) ? 500 : v;
+    }
+    if (doc["warn_g"].is<double>()) {
+        cfg.warnRmsG = constrain(doc["warn_g"].as<double>(), 0.05, 15.0);
+    }
+    if (doc["dng_g"].is<double>()) {
+        cfg.dangerRmsG = constrain(doc["dng_g"].as<double>(), cfg.warnRmsG, 16.0);
+    }
+    if (doc["streak"].is<int>()) {
+        cfg.dangerStreakLimit = static_cast<uint8_t>(constrain(doc["streak"].as<int>(), 1, 100));
+    }
+    if (doc["def_pwm"].is<int>()) {
+        cfg.defaultPwm = static_cast<uint8_t>(constrain(doc["def_pwm"].as<int>(), 0, 255));
+        motorPwm = cfg.defaultPwm;
+        applyActuators();
+    }
+
+    saveConfigToNvs();
+    Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Safe configuration saved to NVS!\"}"));
+
+    if (doc["wifi_ssid"].is<const char*>() && strlen(doc["wifi_ssid"]) > 0) {
+        const char* ssid = doc["wifi_ssid"];
+        const char* pass = doc["wifi_pass"] | "";
+        WiFi.disconnect(false);
+        WiFi.begin(ssid, pass);
+        Serial.printf("{\"type\":\"log\",\"msg\":\"[WiFi] Connecting to %s...\"}\n", ssid);
+    }
+
+    if (wssChanged && WiFi.status() == WL_CONNECTED) {
+        startWssClients();
+    }
+    sendConfigToUsb();
+}
+
 // ============================================================
 // WiFiManager Setup (Soal 3a)
 // ============================================================
@@ -411,15 +554,13 @@ void saveConfigCallback() {
 }
 
 void setupWiFi() {
-    prefs.begin("vibraguard", false);
-    String savedKey = prefs.getString("passkey", DEFAULT_PASSKEY);
-    strncpy(iotkuPasskey, savedKey.c_str(), sizeof(iotkuPasskey) - 1);
+    loadConfigFromNvs();
 
     WiFiManager wm;
     wm.setSaveConfigCallback(saveConfigCallback);
     wm.setConfigPortalTimeout(WIFI_PORTAL_TIMEOUT_S);
 
-    WiFiManagerParameter customPasskey("passkey", "iotku.org Passkey", iotkuPasskey, sizeof(iotkuPasskey));
+    WiFiManagerParameter customPasskey("passkey", "iotku.org Passkey", cfg.passkey, sizeof(cfg.passkey));
     wm.addParameter(&customPasskey);
 
     bool res = wm.autoConnect("VibraGuard-Setup", "12345678");
@@ -428,21 +569,11 @@ void setupWiFi() {
     }
 
     if (shouldSaveConfig) {
-        strncpy(iotkuPasskey, customPasskey.getValue(), sizeof(iotkuPasskey) - 1);
-        prefs.putString("passkey", iotkuPasskey);
+        strlcpy(cfg.passkey, customPasskey.getValue(), sizeof(cfg.passkey));
+        saveConfigToNvs();
     }
-    prefs.end();
 
-    String telemetryUrl = "/?idsensor=" + String(IOTKU_TELEMETRY_ID) + "&passkey=" + String(iotkuPasskey);
-    String commandUrl   = "/?idsensor=" + String(IOTKU_COMMAND_ID)   + "&passkey=" + String(iotkuPasskey);
-
-    wsTelemetry.beginSSL(IOTKU_HOST, IOTKU_WSS_PORT, telemetryUrl.c_str());
-    wsTelemetry.onEvent(onTelemetryWsEvent);
-    wsTelemetry.setReconnectInterval(5000);
-
-    wsCommand.beginSSL(IOTKU_HOST, IOTKU_WSS_PORT, commandUrl.c_str());
-    wsCommand.onEvent(onCommandWsEvent);
-    wsCommand.setReconnectInterval(5000);
+    startWssClients();
 }
 
 // ============================================================
@@ -467,6 +598,19 @@ void processSerialCommands() {
         setMotorPwm(static_cast<uint8_t>(val), "USB");
     } else if (line.equalsIgnoreCase("RESET")) {
         resetAlarm("USB");
+    } else if (line.equalsIgnoreCase("GET_CONFIG")) {
+        sendConfigToUsb();
+    } else if (line.startsWith("SET_CONFIG:")) {
+        applyUsbConfigJson(line.substring(11));
+    } else if (line.equalsIgnoreCase("FACTORY_RESET")) {
+        prefs.begin("vibraguard", false);
+        prefs.clear();
+        prefs.end();
+        WiFiManager wm;
+        wm.resetSettings();
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Factory reset complete. Rebooting...\"}"));
+        delay(500);
+        ESP.restart();
     } else if (line.equalsIgnoreCase("WIFI_RESET")) {
         WiFiManager wm;
         wm.resetSettings();
@@ -539,7 +683,7 @@ void loop() {
         streamUsbFrame();
 
         bool justTripped = (!prevAlarm && alarmState);
-        if (justTripped || (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS)) {
+        if (justTripped || (now - lastTelemetryMs >= cfg.telemetryMs)) {
             lastTelemetryMs = now;
             publishTelemetry();
         }
