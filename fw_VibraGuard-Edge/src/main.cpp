@@ -192,10 +192,14 @@ void acquireAndAnalyzeVibration() {
     }
     lastRmsG = sqrt(sumSq / FFT_SAMPLES);
 
-    // Compute FFT & extract top 3 dominant frequencies
+    // Compute FFT & normalize magnitudes to true acceleration (g)
     FFT.windowing(FFTWindow::Hamming, FFTDirection::Forward);
     FFT.compute(FFTDirection::Forward);
     FFT.complexToMagnitude();
+    const double normFactor = static_cast<double>(FFT_SAMPLES) * 0.5;
+    for (uint16_t i = 0; i < FFT_SAMPLES / 2; i++) {
+        vReal[i] /= normFactor;
+    }
     extractTopFftPeaks();
 
     // Local Edge Classification & Auto-Protection (Soal 3b)
@@ -251,20 +255,29 @@ void streamUsbFrame() {
         wave.add(round(wavePreview[i] * 1000.0) / 1000.0);
     }
 
-    // 64-bin FFT spectrum (grouped in 8-bin max-pooling across 512 bins -> 0..3330 Hz)
+    // 64 logarithmically-spaced FFT points across 1..(FFT_SAMPLES/2 - 1) -> ~13 Hz to 3330 Hz
     JsonArray spec = doc["fft"].to<JsonArray>();
-    const uint16_t halfBins = FFT_SAMPLES / 2; // 512
-    const uint16_t groupSize = halfBins / 64;  // 8 bins per bar (~52 Hz/bar)
-    for (uint16_t g = 0; g < 64; g++) {
-        double maxBin = 0.0;
-        uint16_t startBin = (g == 0) ? 1 : (g * groupSize);
-        uint16_t endBin = (g + 1) * groupSize;
-        for (uint16_t b = startBin; b < endBin; b++) {
-            if (vReal[b] > maxBin) {
-                maxBin = vReal[b];
+    const uint16_t maxBin = (FFT_SAMPLES / 2) - 1; // 255
+    const double binHz = SAMPLING_FREQ_HZ / static_cast<double>(FFT_SAMPLES);
+    uint16_t prevStart = 1;
+    for (uint8_t g = 0; g < 64; g++) {
+        double fracEnd = pow(static_cast<double>(maxBin), (g + 1) / 64.0);
+        uint16_t endBin = static_cast<uint16_t>(round(fracEnd));
+        if (endBin <= prevStart) endBin = prevStart + 1;
+        if (endBin > maxBin) endBin = maxBin;
+
+        double maxVal = 0.0;
+        uint16_t peakIdx = prevStart;
+        for (uint16_t b = prevStart; b <= endBin; b++) {
+            if (vReal[b] > maxVal) {
+                maxVal = vReal[b];
+                peakIdx = b;
             }
         }
-        spec.add(round(maxBin * 1000.0) / 1000.0);
+        JsonArray pt = spec.add<JsonArray>();
+        pt.add(round(peakIdx * binHz * 10.0) / 10.0);
+        pt.add(round(maxVal * 10000.0) / 10000.0);
+        prevStart = endBin;
     }
 
     serializeJson(doc, Serial);

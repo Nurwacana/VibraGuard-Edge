@@ -83,7 +83,7 @@
 <body>
   <header>
     <div>
-      <h1>VibraGuard-Edge Studio <span class="sub">| USB Real-Time Analyzer (6.66 kHz LSM6DSO + INA219 + BTN7970B)</span></h1>
+      <h1>VibraGuard-Edge Studio <span class="sub">| USB Real-Time Analyzer (6.66 kHz LSM6DSO | Cutoff 2.0 g)</span></h1>
       <div class="sub" id="connText">Status: Terputus — Gunakan Chrome / Edge lalu klik Hubungkan USB</div>
     </div>
     <div style="display:flex; gap:8px;">
@@ -108,14 +108,14 @@
 
   <section class="grid-kpi">
     <div class="card">
-      <div class="kpi-label">Getaran RMS</div>
+      <div class="kpi-label">Getaran RMS (Cutoff 2.0 g)</div>
       <div class="kpi-val" id="kpiRms">0.0000 g</div>
       <span class="badge badge-ok" id="kpiStatus">NORMAL</span>
     </div>
     <div class="card">
       <div class="kpi-label">Frekuensi Dominan #1</div>
       <div class="kpi-val" id="kpiPeak">0.0 Hz</div>
-      <div class="sub" id="kpiPeakMag">Mag: 0.000</div>
+      <div class="sub" id="kpiPeakMag">Amp: 0.0000 g</div>
     </div>
     <div class="card">
       <div class="kpi-label">Tegangan Bus (INA219)</div>
@@ -131,11 +131,11 @@
 
   <section class="charts">
     <div class="card">
-      <div class="kpi-label" style="margin-bottom:8px;">Diagram Berbasis Waktu (Time-Domain Waveform @ 6.66 kHz)</div>
+      <div class="kpi-label" style="margin-bottom:8px;">Diagram Berbasis Waktu (Normalized ±2.0 g Range @ 6.66 kHz)</div>
       <div class="chart-box"><canvas id="timeChart"></canvas></div>
     </div>
     <div class="card">
-      <div class="kpi-label" style="margin-bottom:8px;">Diagram Frekuensi (FFT Spectrum 0 – 3330 Hz)</div>
+      <div class="kpi-label" style="margin-bottom:8px;">Diagram Frekuensi Logaritmik (Log Scale 10 Hz – 3330 Hz, Amplitudo g)</div>
       <div class="chart-box"><canvas id="fftChart"></canvas></div>
     </div>
   </section>
@@ -144,7 +144,7 @@
     <div class="card">
       <div class="kpi-label" style="margin-bottom:6px;">Log Getaran Mayoritas (Top-3 FFT Peaks)</div>
       <table>
-        <thead><tr><th>Rank</th><th>Frekuensi (Hz)</th><th>Magnitudo</th></tr></thead>
+        <thead><tr><th>Rank</th><th>Frekuensi (Hz)</th><th>Amplitudo (g)</th></tr></thead>
         <tbody id="peaksBody">
           <tr><td>#1</td><td>-</td><td>-</td></tr>
           <tr><td>#2</td><td>-</td><td>-</td></tr>
@@ -160,7 +160,8 @@
 
   <script>
     let port, reader, writer, keepReading = false;
-    const csvRows = [["timestamp", "rms_g", "peak1_hz", "peak1_mag", "vbus_v", "current_ma", "power_mw", "pwm", "motor", "status"]];
+    let latestFrame = null, rafScheduled = false;
+    const csvRows = [["timestamp", "rms_g", "peak1_hz", "peak1_g", "vbus_v", "current_ma", "power_mw", "pwm", "motor", "status"]];
 
     const timeCtx = document.getElementById("timeChart").getContext("2d");
     const fftCtx = document.getElementById("fftChart").getContext("2d");
@@ -169,30 +170,65 @@
       type: "line",
       data: {
         labels: Array.from({ length: 128 }, (_, i) => (i * 0.15).toFixed(1)),
-        datasets: [{ label: "Akselerasi AC (g)", data: Array(128).fill(0), borderColor: "#38bdf8", borderWidth: 1.8, pointRadius: 0, tension: 0.15 }]
+        datasets: [{
+          label: "Akselerasi AC (g)",
+          data: Array(128).fill(0),
+          borderColor: "#38bdf8",
+          borderWidth: 1.8,
+          pointRadius: 0,
+          tension: 0.1
+        }]
       },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         scales: {
           x: { title: { display: true, text: "Waktu (ms)", color: "#94a3b8" }, ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
-          y: { title: { display: true, text: "Amplitudo (g)", color: "#94a3b8" }, ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" } }
+          y: {
+            title: { display: true, text: "Amplitudo (g)", color: "#94a3b8" },
+            suggestedMin: -0.5, suggestedMax: 0.5,
+            ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" }
+          }
         },
         plugins: { legend: { labels: { color: "#e2e8f0" } } }
       }
     });
 
-    const fftLabels = Array.from({ length: 64 }, (_, i) => Math.round((i + 0.5) * (3330 / 64)) + " Hz");
     const fftChart = new Chart(fftCtx, {
-      type: "bar",
+      type: "line",
       data: {
-        labels: fftLabels,
-        datasets: [{ label: "Magnitudo FFT", data: Array(64).fill(0), backgroundColor: "#22c55e" }]
+        datasets: [{
+          label: "Amplitudo FFT (g)",
+          data: [],
+          borderColor: "#22c55e",
+          backgroundColor: "rgba(34, 197, 94, 0.18)",
+          fill: true,
+          borderWidth: 2,
+          pointRadius: 1.5,
+          tension: 0.15
+        }]
       },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
+        parsing: false,
         scales: {
-          x: { title: { display: true, text: "Frekuensi (Hz)", color: "#94a3b8" }, ticks: { color: "#94a3b8", maxTicksLimit: 10 }, grid: { color: "#1e293b" } },
-          y: { title: { display: true, text: "Magnitudo", color: "#94a3b8" }, ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" }, beginAtZero: true }
+          x: {
+            type: "logarithmic",
+            min: 10,
+            max: 3400,
+            title: { display: true, text: "Frekuensi (Hz - Skala Logaritmik)", color: "#94a3b8" },
+            ticks: {
+              color: "#94a3b8",
+              callback: (v) => [10, 20, 50, 100, 200, 500, 1000, 2000, 3330].includes(v) ? v + " Hz" : ""
+            },
+            grid: { color: "#1e293b" }
+          },
+          y: {
+            title: { display: true, text: "Amplitudo (g)", color: "#94a3b8" },
+            beginAtZero: true,
+            suggestedMax: 0.25,
+            ticks: { color: "#94a3b8" },
+            grid: { color: "#1e293b" }
+          }
         },
         plugins: { legend: { labels: { color: "#e2e8f0" } } }
       }
@@ -203,6 +239,7 @@
       const line = document.createElement("div");
       line.textContent = `[${new Date().toLocaleTimeString()}] ${text}`;
       box.appendChild(line);
+      if (box.children.length > 80) box.removeChild(box.firstChild);
       box.scrollTop = box.scrollHeight;
     }
 
@@ -219,7 +256,11 @@
       addLog("TX -> " + cmd);
     }
 
-    function updateUi(d) {
+    function renderFrame() {
+      rafScheduled = false;
+      const d = latestFrame;
+      if (!d) return;
+
       document.getElementById("kpiRms").textContent = Number(d.rms).toFixed(4) + " g";
       const badge = document.getElementById("kpiStatus");
       badge.textContent = d.status;
@@ -227,8 +268,8 @@
 
       if (d.peaks && d.peaks.length > 0) {
         document.getElementById("kpiPeak").textContent = d.peaks[0].hz.toFixed(1) + " Hz";
-        document.getElementById("kpiPeakMag").textContent = "Mag: " + d.peaks[0].mag.toFixed(3);
-        const rows = d.peaks.map((p, idx) => `<tr><td>#${idx + 1}</td><td>${p.hz.toFixed(1)} Hz</td><td>${p.mag.toFixed(3)}</td></tr>`).join("");
+        document.getElementById("kpiPeakMag").textContent = "Amp: " + d.peaks[0].mag.toFixed(4) + " g";
+        const rows = d.peaks.map((p, idx) => `<tr><td>#${idx + 1}</td><td>${p.hz.toFixed(1)} Hz</td><td>${p.mag.toFixed(4)} g</td></tr>`).join("");
         document.getElementById("peaksBody").innerHTML = rows;
       }
 
@@ -241,13 +282,21 @@
         timeChart.data.datasets[0].data = d.wave;
         timeChart.update("none");
       }
-      if (Array.isArray(d.fft) && d.fft.length === 64) {
-        fftChart.data.datasets[0].data = d.fft;
+      if (Array.isArray(d.fft) && d.fft.length > 0) {
+        fftChart.data.datasets[0].data = d.fft.map(pt => ({ x: Math.max(10, pt[0]), y: pt[1] }));
         fftChart.update("none");
       }
 
       const p1 = (d.peaks && d.peaks[0]) ? d.peaks[0] : { hz: 0, mag: 0 };
       csvRows.push([new Date().toISOString(), d.rms, p1.hz, p1.mag, d.vbus, d.curr, d.pwr, d.pwm, d.motor, d.status]);
+    }
+
+    function scheduleRender(d) {
+      latestFrame = d;
+      if (!rafScheduled) {
+        rafScheduled = true;
+        requestAnimationFrame(renderFrame);
+      }
     }
 
     document.getElementById("btnConnect").addEventListener("click", async () => {
@@ -280,8 +329,8 @@
             if (!line.startsWith("{")) continue;
             try {
               const msg = JSON.parse(line);
-              if (msg.type === "frame") updateUi(msg);
-              else if (msg.type === "log" || msg.type === "boot") addLog(JSON.stringify(msg));
+              if (msg.type === "frame") scheduleRender(msg);
+              else if (msg.type === "log" || msg.type === "boot") addLog(msg.msg || JSON.stringify(msg));
             } catch (_) {}
           }
         }
