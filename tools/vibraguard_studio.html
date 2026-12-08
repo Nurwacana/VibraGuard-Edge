@@ -190,6 +190,11 @@
       <label class="sub">Warn RMS (g)<br><input id="cfgWarnG" type="number" step="0.05" min="0.05" class="btn" style="width:100%; text-align:left;" placeholder="1.0"></label>
       <label class="sub">Cutoff Danger RMS (g)<br><input id="cfgDngG" type="number" step="0.1" min="0.2" class="btn" style="width:100%; text-align:left;" placeholder="2.0"></label>
       <label class="sub">Danger Streak (frames)<br><input id="cfgStreak" type="number" min="1" max="100" class="btn" style="width:100%; text-align:left;" placeholder="10"></label>
+      <label class="sub">Baseline Warn Mult (x)<br><input id="cfgBaseWm" type="number" step="0.1" min="1.1" class="btn" style="width:100%; text-align:left;" placeholder="2.0"></label>
+      <label class="sub">Baseline Danger Mult (x)<br><input id="cfgBaseDm" type="number" step="0.1" min="1.2" class="btn" style="width:100%; text-align:left;" placeholder="3.2"></label>
+      <label class="sub">Crest Warn<br><input id="cfgCrstW" type="number" step="0.1" min="1.5" class="btn" style="width:100%; text-align:left;" placeholder="4.0"></label>
+      <label class="sub">Crest Danger<br><input id="cfgCrstD" type="number" step="0.1" min="2.0" class="btn" style="width:100%; text-align:left;" placeholder="6.0"></label>
+      <label class="sub">Fusion Mult (x)<br><input id="cfgFusM" type="number" step="0.1" min="1.1" class="btn" style="width:100%; text-align:left;" placeholder="1.6"></label>
       <label class="sub">Default PWM (0-255)<br><input id="cfgDefPwm" type="number" min="0" max="255" class="btn" style="width:100%; text-align:left;" placeholder="128"></label>
       <label class="sub">Wi-Fi SSID (opsional)<br><input id="cfgSsid" class="btn" style="width:100%; text-align:left;" placeholder="Kosongkan jika tetap"></label>
       <label class="sub">Wi-Fi Password (opsional)<br><input id="cfgWifiPass" type="password" class="btn" style="width:100%; text-align:left;" placeholder="Kosongkan jika tetap"></label>
@@ -315,6 +320,11 @@
       document.getElementById("cfgWarnG").value = c.warn_g || 1.0;
       document.getElementById("cfgDngG").value = c.dng_g || 2.0;
       document.getElementById("cfgStreak").value = c.streak || 10;
+      document.getElementById("cfgBaseWm").value = c.base_wm ?? 2.0;
+      document.getElementById("cfgBaseDm").value = c.base_dm ?? 3.2;
+      document.getElementById("cfgCrstW").value = c.crst_w ?? 4.0;
+      document.getElementById("cfgCrstD").value = c.crst_d ?? 6.0;
+      document.getElementById("cfgFusM").value = c.fus_m ?? 1.6;
       document.getElementById("cfgDefPwm").value = c.def_pwm ?? 128;
       document.getElementById("enThresh").checked = c.en_th !== false;
       document.getElementById("enBase").checked = c.en_base !== false;
@@ -482,6 +492,11 @@
         warn_g: Number(document.getElementById("cfgWarnG").value),
         dng_g: Number(document.getElementById("cfgDngG").value),
         streak: Number(document.getElementById("cfgStreak").value),
+        base_wm: Number(document.getElementById("cfgBaseWm").value),
+        base_dm: Number(document.getElementById("cfgBaseDm").value),
+        crst_w: Number(document.getElementById("cfgCrstW").value),
+        crst_d: Number(document.getElementById("cfgCrstD").value),
+        fus_m: Number(document.getElementById("cfgFusM").value),
         def_pwm: Number(document.getElementById("cfgDefPwm").value),
         en_th: document.getElementById("enThresh").checked,
         en_base: document.getElementById("enBase").checked,

@@ -45,6 +45,11 @@ struct RuntimeConfig {
     bool     enBaseline;
     bool     enCrest;
     bool     enFusion;
+    double   baseWarnMult;
+    double   baseDangerMult;
+    double   crestWarn;
+    double   crestDanger;
+    double   fusionMult;
     bool     calibValid;
     float    baseRms[CALIB_STEPS];
     float    baseCurr[CALIB_STEPS];
@@ -268,16 +273,16 @@ void acquireAndAnalyzeVibration() {
         uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
         float frac = pct - idx0;
         double expRms = cfg.baseRms[idx0] * (1.0f - frac) + cfg.baseRms[idx1] * frac;
-        double warnLim = max(expRms * 2.0, expRms + 0.08);
-        double dngLim  = max(expRms * 3.2, expRms + 0.20);
+        double warnLim = max(expRms * cfg.baseWarnMult, expRms + 0.08);
+        double dngLim  = max(expRms * cfg.baseDangerMult, expRms + 0.20);
         if (lastRmsG >= dngLim) sev = max<uint8_t>(sev, 2);
         else if (lastRmsG >= warnLim) sev = max<uint8_t>(sev, 1);
     }
 
     // 3. Crest Factor Method (impacts / bearing / gear knocks)
     if (cfg.enCrest && motorState && lastRmsG > 0.02) {
-        if (lastCrestFactor >= CREST_DANGER_LIMIT) sev = max<uint8_t>(sev, 2);
-        else if (lastCrestFactor >= CREST_WARN_LIMIT) sev = max<uint8_t>(sev, 1);
+        if (lastCrestFactor >= cfg.crestDanger) sev = max<uint8_t>(sev, 2);
+        else if (lastCrestFactor >= cfg.crestWarn) sev = max<uint8_t>(sev, 1);
     }
 
     // 4. Sensor Fusion (Vibration + INA219 Current)
@@ -288,8 +293,8 @@ void acquireAndAnalyzeVibration() {
         float frac = pct - idx0;
         double expRms  = cfg.baseRms[idx0] * (1.0f - frac) + cfg.baseRms[idx1] * frac;
         double expCurr = cfg.baseCurr[idx0] * (1.0f - frac) + cfg.baseCurr[idx1] * frac;
-        if (lastRmsG > max(expRms * 1.6, expRms + 0.05) &&
-            fabsf(currentMa) > max(expCurr * 1.6, expCurr + 120.0)) {
+        if (lastRmsG > max(expRms * cfg.fusionMult, expRms + 0.05) &&
+            fabsf(currentMa) > max(expCurr * cfg.fusionMult, expCurr + 120.0)) {
             sev = max<uint8_t>(sev, 2);
         }
     }
@@ -385,29 +390,49 @@ void handleCommandPayload(const String& payload) {
     String cmd = payload;
     cmd.trim();
 
-    // 1. Fast 2-byte (16-bit) Bit-Packed Base64 Command (4 chars) from iotku.org:
-    // [15] has_motor | [14] motor_on | [13] has_rev | [12] rev | [11] reset | [10] has_pwm | [9..2] pwm(8b) | [1..0] magic(0b10)
+    // 1. Fast 3-byte (24-bit) Bit-Packed Base64 Command (4 chars, zero padding) from iotku.org:
+    // [23] has_motor | [22] motor_on | [21] has_rev | [20] rev | [19] reset | [18] calibrate
+    // [17] has_pwm   | [16..9] pwm(8b) | [8] has_methods | [7] en_th | [6] en_base | [5] en_crst | [4] en_fus
+    // [3..0] magic(0b1010 = 0xA)
     if (cmd.length() == 4) {
         uint8_t raw[4] = {0};
         size_t outLen = 0;
         if (mbedtls_base64_decode(raw, sizeof(raw), &outLen,
                                   reinterpret_cast<const unsigned char*>(cmd.c_str()), 4) == 0 &&
-            outLen == 2) {
-            uint16_t c = (static_cast<uint16_t>(raw[0]) << 8) | raw[1];
-            if ((c & 0x03) == 0x02) {
-                if (c & (1 << 11)) resetAlarm("IOTKU-BIN");
-                if (c & (1 << 10)) setMotorPwm(static_cast<uint8_t>((c >> 2) & 0xFF), "IOTKU-BIN");
-                if (c & (1 << 13)) {
-                    motorReverse = (c & (1 << 12)) != 0;
+            outLen == 3) {
+            uint32_t c = (static_cast<uint32_t>(raw[0]) << 16) |
+                         (static_cast<uint32_t>(raw[1]) << 8)  |
+                         static_cast<uint32_t>(raw[2]);
+            if ((c & 0x0F) == 0x0A) {
+                if (c & (1UL << 8)) {
+                    cfg.enThresh   = (c & (1UL << 7)) != 0;
+                    cfg.enBaseline = (c & (1UL << 6)) != 0;
+                    cfg.enCrest    = (c & (1UL << 5)) != 0;
+                    cfg.enFusion   = (c & (1UL << 4)) != 0;
+                    saveConfigToNvs();
+                    Serial.println(F("{\"type\":\"log\",\"msg\":\"[IOTKU-BIN] Anomaly methods updated & saved!\"}"));
+                }
+                if (c & (1UL << 18)) {
+                    runBaselineCalibration();
+                    return;
+                }
+                if (c & (1UL << 19)) resetAlarm("IOTKU-BIN");
+                if (c & (1UL << 17)) setMotorPwm(static_cast<uint8_t>((c >> 9) & 0xFF), "IOTKU-BIN");
+                if (c & (1UL << 21)) {
+                    motorReverse = (c & (1UL << 20)) != 0;
                     applyActuators();
                 }
-                if (c & (1 << 15)) setMotor((c & (1 << 14)) != 0, "IOTKU-BIN");
+                if (c & (1UL << 23)) setMotor((c & (1UL << 22)) != 0, "IOTKU-BIN");
                 return;
             }
         }
     }
 
-    // 2. Fallback plain-text & manual commands (ON/OFF/1/0/REV/RESET/PWM:<0-255>)
+    // 2. Fallback plain-text & manual commands (ON/OFF/1/0/REV/RESET/CALIBRATE/PWM/WARN/DANGER)
+    if (cmd.equalsIgnoreCase("CALIBRATE")) {
+        runBaselineCalibration();
+        return;
+    }
     if (cmd.equalsIgnoreCase("ON") || cmd == "1") {
         setMotor(true, "IOTKU");
         return;
@@ -442,19 +467,31 @@ void handleCommandPayload(const String& payload) {
         return;
     }
 
-    // 3. Fallback JSON commands ({"motor":true,"pwm":128,"reset":true,"reverse":false,"warn_g":1.0,"dng_g":2.0})
+    // 3. Fallback JSON commands (supports all parameters & actions remotely)
     JsonDocument doc;
     if (deserializeJson(doc, cmd) == DeserializationError::Ok) {
+        if (doc["calibrate"].is<bool>() && doc["calibrate"].as<bool>()) {
+            runBaselineCalibration();
+            return;
+        }
         bool cfgUpdated = false;
-        if (doc["warn_g"].is<double>()) {
-            cfg.warnRmsG = constrain(doc["warn_g"].as<double>(), 0.05, 15.0);
-            cfgUpdated = true;
+        if (doc["tel_ms"].is<uint32_t>()) { cfg.telemetryMs = max<uint32_t>(500, doc["tel_ms"].as<uint32_t>()); cfgUpdated = true; }
+        if (doc["warn_g"].is<double>()) { cfg.warnRmsG = constrain(doc["warn_g"].as<double>(), 0.05, 15.0); cfgUpdated = true; }
+        if (doc["dng_g"].is<double>()) { cfg.dangerRmsG = constrain(doc["dng_g"].as<double>(), cfg.warnRmsG, 16.0); cfgUpdated = true; }
+        if (doc["streak"].is<int>()) { cfg.dangerStreakLimit = static_cast<uint8_t>(constrain(doc["streak"].as<int>(), 1, 100)); cfgUpdated = true; }
+        if (doc["base_wm"].is<double>()) { cfg.baseWarnMult = constrain(doc["base_wm"].as<double>(), 1.1, 10.0); cfgUpdated = true; }
+        if (doc["base_dm"].is<double>()) { cfg.baseDangerMult = constrain(doc["base_dm"].as<double>(), cfg.baseWarnMult, 20.0); cfgUpdated = true; }
+        if (doc["crst_w"].is<double>()) { cfg.crestWarn = constrain(doc["crst_w"].as<double>(), 1.5, 20.0); cfgUpdated = true; }
+        if (doc["crst_d"].is<double>()) { cfg.crestDanger = constrain(doc["crst_d"].as<double>(), cfg.crestWarn, 30.0); cfgUpdated = true; }
+        if (doc["fus_m"].is<double>()) { cfg.fusionMult = constrain(doc["fus_m"].as<double>(), 1.1, 10.0); cfgUpdated = true; }
+        if (doc["en_th"].is<bool>()) { cfg.enThresh = doc["en_th"].as<bool>(); cfgUpdated = true; }
+        if (doc["en_base"].is<bool>()) { cfg.enBaseline = doc["en_base"].as<bool>(); cfgUpdated = true; }
+        if (doc["en_crst"].is<bool>()) { cfg.enCrest = doc["en_crst"].as<bool>(); cfgUpdated = true; }
+        if (doc["en_fus"].is<bool>()) { cfg.enFusion = doc["en_fus"].as<bool>(); cfgUpdated = true; }
+        if (cfgUpdated) {
+            saveConfigToNvs();
+            Serial.println(F("{\"type\":\"log\",\"msg\":\"[IOTKU-JSON] Parameters updated & saved to NVS!\"}"));
         }
-        if (doc["dng_g"].is<double>()) {
-            cfg.dangerRmsG = constrain(doc["dng_g"].as<double>(), cfg.warnRmsG, 16.0);
-            cfgUpdated = true;
-        }
-        if (cfgUpdated) saveConfigToNvs();
         if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
             resetAlarm("IOTKU-JSON");
         }
@@ -564,6 +601,11 @@ void loadConfigFromNvs() {
     cfg.enBaseline        = prefs.getBool("en_base", true);
     cfg.enCrest           = prefs.getBool("en_crst", true);
     cfg.enFusion          = prefs.getBool("en_fus", false);
+    cfg.baseWarnMult      = prefs.getDouble("b_wm", BASE_WARN_MULT);
+    cfg.baseDangerMult    = prefs.getDouble("b_dm", BASE_DANGER_MULT);
+    cfg.crestWarn         = prefs.getDouble("c_w", CREST_WARN_LIMIT);
+    cfg.crestDanger       = prefs.getDouble("c_d", CREST_DANGER_LIMIT);
+    cfg.fusionMult        = prefs.getDouble("f_m", FUSION_MULT);
     cfg.calibValid        = prefs.getBool("cal_ok", false);
     if (cfg.calibValid) {
         prefs.getBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
@@ -596,6 +638,11 @@ void saveConfigToNvs() {
     prefs.putBool("en_base", cfg.enBaseline);
     prefs.putBool("en_crst", cfg.enCrest);
     prefs.putBool("en_fus", cfg.enFusion);
+    prefs.putDouble("b_wm", cfg.baseWarnMult);
+    prefs.putDouble("b_dm", cfg.baseDangerMult);
+    prefs.putDouble("c_w", cfg.crestWarn);
+    prefs.putDouble("c_d", cfg.crestDanger);
+    prefs.putDouble("f_m", cfg.fusionMult);
     prefs.putBool("cal_ok", cfg.calibValid);
     prefs.putBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
     prefs.putBytes("b_cur", cfg.baseCurr, sizeof(cfg.baseCurr));
@@ -650,6 +697,11 @@ void sendConfigToUsb() {
     doc["en_base"] = cfg.enBaseline;
     doc["en_crst"] = cfg.enCrest;
     doc["en_fus"] = cfg.enFusion;
+    doc["base_wm"] = cfg.baseWarnMult;
+    doc["base_dm"] = cfg.baseDangerMult;
+    doc["crst_w"] = cfg.crestWarn;
+    doc["crst_d"] = cfg.crestDanger;
+    doc["fus_m"] = cfg.fusionMult;
     doc["calib"] = cfg.calibValid;
     doc["wifi_ssid"] = WiFi.SSID();
     doc["wifi_ip"] = WiFi.localIP().toString();
@@ -703,6 +755,11 @@ void applyUsbConfigJson(const String& jsonStr) {
     if (doc["en_base"].is<bool>()) cfg.enBaseline = doc["en_base"].as<bool>();
     if (doc["en_crst"].is<bool>()) cfg.enCrest = doc["en_crst"].as<bool>();
     if (doc["en_fus"].is<bool>()) cfg.enFusion = doc["en_fus"].as<bool>();
+    if (doc["base_wm"].is<double>()) cfg.baseWarnMult = constrain(doc["base_wm"].as<double>(), 1.1, 10.0);
+    if (doc["base_dm"].is<double>()) cfg.baseDangerMult = constrain(doc["base_dm"].as<double>(), cfg.baseWarnMult, 20.0);
+    if (doc["crst_w"].is<double>()) cfg.crestWarn = constrain(doc["crst_w"].as<double>(), 1.5, 20.0);
+    if (doc["crst_d"].is<double>()) cfg.crestDanger = constrain(doc["crst_d"].as<double>(), cfg.crestWarn, 30.0);
+    if (doc["fus_m"].is<double>()) cfg.fusionMult = constrain(doc["fus_m"].as<double>(), 1.1, 10.0);
 
     saveConfigToNvs();
     Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Safe configuration saved to NVS!\"}"));

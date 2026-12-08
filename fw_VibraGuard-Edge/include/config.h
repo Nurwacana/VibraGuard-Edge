@@ -54,6 +54,9 @@ constexpr double  DANGER_RMS_G        = 2.0;   // Static Danger / Auto-cutoff RM
 constexpr uint8_t DANGER_STREAK_LIMIT = 10;    // ~170 ms sustained @ 59 FPS before trip
 constexpr double  CREST_WARN_LIMIT    = 4.0;   // Crest Factor (Peak/RMS) Warning
 constexpr double  CREST_DANGER_LIMIT  = 6.0;   // Crest Factor Danger (sharp impact)
+constexpr double  BASE_WARN_MULT      = 2.0;   // Baseline RMS Warning multiplier
+constexpr double  BASE_DANGER_MULT    = 3.2;   // Baseline RMS Danger multiplier
+constexpr double  FUSION_MULT         = 1.6;   // Sensor Fusion (RMS & Current) multiplier
 constexpr uint8_t CALIB_STEPS         = 11;    // 0%, 10%, 20%, ..., 100% PWM sweep
 
 // ============================================================
