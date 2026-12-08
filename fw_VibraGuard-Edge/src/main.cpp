@@ -347,12 +347,12 @@ void handleCommandPayload(const String& payload) {
         }
     }
 
-    // 2. Fallback plain-text commands (USB / legacy)
-    if (cmd.equalsIgnoreCase("ON")) {
+    // 2. Fallback plain-text & manual commands (ON/OFF/1/0/REV/RESET/PWM:<0-255>)
+    if (cmd.equalsIgnoreCase("ON") || cmd == "1") {
         setMotor(true, "IOTKU");
         return;
     }
-    if (cmd.equalsIgnoreCase("OFF")) {
+    if (cmd.equalsIgnoreCase("OFF") || cmd == "0") {
         setMotor(false, "IOTKU");
         return;
     }
@@ -369,6 +369,25 @@ void handleCommandPayload(const String& payload) {
         int val = constrain(cmd.substring(4).toInt(), 0, 255);
         setMotorPwm(static_cast<uint8_t>(val), "IOTKU");
         return;
+    }
+
+    // 3. Fallback JSON commands ({"motor":true,"pwm":128,"reset":true,"reverse":false})
+    JsonDocument doc;
+    if (deserializeJson(doc, cmd) == DeserializationError::Ok) {
+        if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
+            resetAlarm("IOTKU-JSON");
+        }
+        if (doc["pwm"].is<int>()) {
+            int val = constrain(doc["pwm"].as<int>(), 0, 255);
+            setMotorPwm(static_cast<uint8_t>(val), "IOTKU-JSON");
+        }
+        if (doc["reverse"].is<bool>()) {
+            motorReverse = doc["reverse"].as<bool>();
+            applyActuators();
+        }
+        if (doc["motor"].is<bool>()) {
+            setMotor(doc["motor"].as<bool>(), "IOTKU-JSON");
+        }
     }
 }
 
