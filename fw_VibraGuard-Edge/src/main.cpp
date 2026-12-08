@@ -41,6 +41,13 @@ struct RuntimeConfig {
     double   dangerRmsG;
     uint8_t  dangerStreakLimit;
     uint8_t  defaultPwm;
+    bool     enThresh;
+    bool     enBaseline;
+    bool     enCrest;
+    bool     enFusion;
+    bool     calibValid;
+    float    baseRms[CALIB_STEPS];
+    float    baseCurr[CALIB_STEPS];
 };
 
 RuntimeConfig cfg;
@@ -58,6 +65,7 @@ uint8_t dangerStreak = 0;
 // Vibration Metrics
 double lastRmsG = 0.0;
 double lastVelRmsMmS = 0.0; // ISO 10816 / 20816 Velocity RMS (mm/s)
+double lastCrestFactor = 1.0;
 double topFreqHz[TOP_FFT_PEAKS] = {0.0};
 double topMag[TOP_FFT_PEAKS] = {0.0};
 const char* lastStatus = "NORMAL";
@@ -208,13 +216,17 @@ void acquireAndAnalyzeVibration() {
         vImag[i] = 0.0;
     }
 
-    // Fast RMS over only the newest RMS_WINDOW_SAMPLES (128 samples = ~77 ms)
+    // Fast RMS & Peak (for Crest Factor) over newest RMS_WINDOW_SAMPLES (~77 ms)
     const uint16_t rmsStart = FFT_SAMPLES - RMS_WINDOW_SAMPLES;
     double sumSq = 0.0;
+    double peakAc = 0.0;
     for (uint16_t i = rmsStart; i < FFT_SAMPLES; i++) {
         sumSq += vReal[i] * vReal[i];
+        double av = fabs(vReal[i]);
+        if (av > peakAc) peakAc = av;
     }
     lastRmsG = sqrt(sumSq / RMS_WINDOW_SAMPLES);
+    lastCrestFactor = (lastRmsG > 0.002) ? (peakAc / lastRmsG) : 1.0;
 
     // 1:1 newest 28 AC samples for crisp waveform
     for (uint8_t p = 0; p < WAVE_PREVIEW_POINTS; p++) {
@@ -240,8 +252,49 @@ void acquireAndAnalyzeVibration() {
     lastVelRmsMmS = sqrt(velSumSq);
     extractTopFftPeaks();
 
-    // Local Edge Classification & Auto-Protection (Soal 3b)
-    if (lastRmsG >= cfg.dangerRmsG) {
+    // Multi-Method Edge Anomaly Evaluation (0=NORMAL, 1=WARNING, 2=DANGER)
+    uint8_t sev = 0;
+
+    // 1. Static Threshold Method
+    if (cfg.enThresh) {
+        if (lastRmsG >= cfg.dangerRmsG) sev = max<uint8_t>(sev, 2);
+        else if (lastRmsG >= cfg.warnRmsG) sev = max<uint8_t>(sev, 1);
+    }
+
+    // 2. Calibrated 0-100% PWM Baseline Method
+    if (cfg.enBaseline && cfg.calibValid && motorState) {
+        float pct = (motorPwm / 255.0f) * (CALIB_STEPS - 1);
+        uint8_t idx0 = static_cast<uint8_t>(floorf(pct));
+        uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
+        float frac = pct - idx0;
+        double expRms = cfg.baseRms[idx0] * (1.0f - frac) + cfg.baseRms[idx1] * frac;
+        double warnLim = max(expRms * 2.0, expRms + 0.08);
+        double dngLim  = max(expRms * 3.2, expRms + 0.20);
+        if (lastRmsG >= dngLim) sev = max<uint8_t>(sev, 2);
+        else if (lastRmsG >= warnLim) sev = max<uint8_t>(sev, 1);
+    }
+
+    // 3. Crest Factor Method (impacts / bearing / gear knocks)
+    if (cfg.enCrest && motorState && lastRmsG > 0.02) {
+        if (lastCrestFactor >= CREST_DANGER_LIMIT) sev = max<uint8_t>(sev, 2);
+        else if (lastCrestFactor >= CREST_WARN_LIMIT) sev = max<uint8_t>(sev, 1);
+    }
+
+    // 4. Sensor Fusion (Vibration + INA219 Current)
+    if (cfg.enFusion && cfg.calibValid && inaReady && motorState) {
+        float pct = (motorPwm / 255.0f) * (CALIB_STEPS - 1);
+        uint8_t idx0 = static_cast<uint8_t>(floorf(pct));
+        uint8_t idx1 = min<uint8_t>(idx0 + 1, CALIB_STEPS - 1);
+        float frac = pct - idx0;
+        double expRms  = cfg.baseRms[idx0] * (1.0f - frac) + cfg.baseRms[idx1] * frac;
+        double expCurr = cfg.baseCurr[idx0] * (1.0f - frac) + cfg.baseCurr[idx1] * frac;
+        if (lastRmsG > max(expRms * 1.6, expRms + 0.05) &&
+            fabsf(currentMa) > max(expCurr * 1.6, expCurr + 120.0)) {
+            sev = max<uint8_t>(sev, 2);
+        }
+    }
+
+    if (sev == 2) {
         lastStatus = "DANGER";
         if (dangerStreak < 255) {
             dangerStreak++;
@@ -250,9 +303,9 @@ void acquireAndAnalyzeVibration() {
             alarmState = true;
             motorState = false;
             applyActuators();
-            Serial.println(F("{\"type\":\"log\",\"msg\":\"[EDGE PROTECTION] DANGER vibration! BTN7970B AUTO-CUTOFF & Alarm ON.\"}"));
+            Serial.println(F("{\"type\":\"log\",\"msg\":\"[EDGE PROTECTION] DANGER anomaly! BTN7970B AUTO-CUTOFF & Alarm ON.\"}"));
         }
-    } else if (lastRmsG >= cfg.warnRmsG) {
+    } else if (sev == 1) {
         lastStatus = "WARNING";
         dangerStreak = 0;
     } else {
@@ -271,6 +324,8 @@ void streamUsbFrame() {
     doc["n"] = FFT_SAMPLES;
     doc["rms"] = round(lastRmsG * 10000.0) / 10000.0;
     doc["vel"] = round(lastVelRmsMmS * 100.0) / 100.0;
+    doc["crest"] = round(lastCrestFactor * 100.0) / 100.0;
+    doc["calib"] = cfg.calibValid;
     doc["status"] = lastStatus;
     doc["motor"] = motorState;
     doc["rev"] = motorReverse;
@@ -505,6 +560,18 @@ void loadConfigFromNvs() {
     cfg.dangerRmsG        = prefs.getDouble("dng_g", DANGER_RMS_G);
     cfg.dangerStreakLimit = prefs.getUChar("streak", DANGER_STREAK_LIMIT);
     cfg.defaultPwm        = prefs.getUChar("def_pwm", MOTOR_DEFAULT_PWM);
+    cfg.enThresh          = prefs.getBool("en_th", true);
+    cfg.enBaseline        = prefs.getBool("en_base", true);
+    cfg.enCrest           = prefs.getBool("en_crst", true);
+    cfg.enFusion          = prefs.getBool("en_fus", false);
+    cfg.calibValid        = prefs.getBool("cal_ok", false);
+    if (cfg.calibValid) {
+        prefs.getBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
+        prefs.getBytes("b_cur", cfg.baseCurr, sizeof(cfg.baseCurr));
+    } else {
+        memset(cfg.baseRms, 0, sizeof(cfg.baseRms));
+        memset(cfg.baseCurr, 0, sizeof(cfg.baseCurr));
+    }
     prefs.end();
 
     if (cfg.telemetryMs < 500) cfg.telemetryMs = 2000;
@@ -525,7 +592,46 @@ void saveConfigToNvs() {
     prefs.putDouble("dng_g", cfg.dangerRmsG);
     prefs.putUChar("streak", cfg.dangerStreakLimit);
     prefs.putUChar("def_pwm", cfg.defaultPwm);
+    prefs.putBool("en_th", cfg.enThresh);
+    prefs.putBool("en_base", cfg.enBaseline);
+    prefs.putBool("en_crst", cfg.enCrest);
+    prefs.putBool("en_fus", cfg.enFusion);
+    prefs.putBool("cal_ok", cfg.calibValid);
+    prefs.putBytes("b_rms", cfg.baseRms, sizeof(cfg.baseRms));
+    prefs.putBytes("b_cur", cfg.baseCurr, sizeof(cfg.baseCurr));
     prefs.end();
+}
+
+void runBaselineCalibration() {
+    Serial.println(F("{\"type\":\"log\",\"msg\":\"[CALIB] Starting 0-100% PWM baseline sweep...\"}"));
+    alarmState = false;
+    dangerStreak = 0;
+    uint8_t savedPwm = motorPwm;
+
+    for (uint8_t s = 0; s < CALIB_STEPS; s++) {
+        uint8_t pwmVal = static_cast<uint8_t>(round((s * 255.0) / (CALIB_STEPS - 1)));
+        motorState = (pwmVal > 0);
+        motorPwm = pwmVal;
+        applyActuators();
+        delay(550); // Let motor speed settle
+
+        // Acquire 256 samples for clean baseline average at this step
+        readPowerMetrics();
+        acquireAndAnalyzeVibration();
+        cfg.baseRms[s] = static_cast<float>(lastRmsG);
+        cfg.baseCurr[s] = fabsf(currentMa);
+
+        Serial.printf("{\"type\":\"log\",\"msg\":\"[CALIB] %u%% (PWM=%u): BaseRMS=%.4fg, BaseCurr=%.1fmA\"}\n",
+                      s * 10, pwmVal, cfg.baseRms[s], cfg.baseCurr[s]);
+    }
+
+    motorState = false;
+    motorPwm = savedPwm;
+    applyActuators();
+    cfg.calibValid = true;
+    saveConfigToNvs();
+    Serial.println(F("{\"type\":\"log\",\"msg\":\"[CALIB] Baseline calibration saved to NVS Flash!\"}"));
+    sendConfigToUsb();
 }
 
 void sendConfigToUsb() {
@@ -540,6 +646,11 @@ void sendConfigToUsb() {
     doc["dng_g"] = cfg.dangerRmsG;
     doc["streak"] = cfg.dangerStreakLimit;
     doc["def_pwm"] = cfg.defaultPwm;
+    doc["en_th"] = cfg.enThresh;
+    doc["en_base"] = cfg.enBaseline;
+    doc["en_crst"] = cfg.enCrest;
+    doc["en_fus"] = cfg.enFusion;
+    doc["calib"] = cfg.calibValid;
     doc["wifi_ssid"] = WiFi.SSID();
     doc["wifi_ip"] = WiFi.localIP().toString();
     serializeJson(doc, Serial);
@@ -588,6 +699,10 @@ void applyUsbConfigJson(const String& jsonStr) {
         motorPwm = cfg.defaultPwm;
         applyActuators();
     }
+    if (doc["en_th"].is<bool>()) cfg.enThresh = doc["en_th"].as<bool>();
+    if (doc["en_base"].is<bool>()) cfg.enBaseline = doc["en_base"].as<bool>();
+    if (doc["en_crst"].is<bool>()) cfg.enCrest = doc["en_crst"].as<bool>();
+    if (doc["en_fus"].is<bool>()) cfg.enFusion = doc["en_fus"].as<bool>();
 
     saveConfigToNvs();
     Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Safe configuration saved to NVS!\"}"));
@@ -658,6 +773,8 @@ void processSerialCommands() {
         setMotorPwm(static_cast<uint8_t>(val), "USB");
     } else if (line.equalsIgnoreCase("RESET")) {
         resetAlarm("USB");
+    } else if (line.equalsIgnoreCase("CALIBRATE")) {
+        runBaselineCalibration();
     } else if (line.equalsIgnoreCase("GET_CONFIG")) {
         sendConfigToUsb();
     } else if (line.startsWith("SET_CONFIG:")) {

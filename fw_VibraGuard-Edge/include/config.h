@@ -47,11 +47,14 @@ constexpr double   ACCEL_SENS_G_LSB = 0.000122; // +/-4g sensitivity: 0.122 mg/L
 constexpr double   GRAVITY_MM_S2    = 9806.65;  // 1g in mm/s^2 for ISO 20816 velocity RMS
 
 // ============================================================
-// Edge Protection Thresholds (Tune after baseline test)
+// Edge Protection Thresholds & Multi-Method Anomaly Detection
 // ============================================================
-constexpr double  WARN_RMS_G          = 1.0;   // Warning vibration level (g)
-constexpr double  DANGER_RMS_G        = 2.0;   // Danger / Auto-cutoff level (2.0 g)
-constexpr uint8_t DANGER_STREAK_LIMIT = 10;    // ~170 ms sustained @ 60 FPS before trip
+constexpr double  WARN_RMS_G          = 1.0;   // Static Warning RMS (g)
+constexpr double  DANGER_RMS_G        = 2.0;   // Static Danger / Auto-cutoff RMS (2.0 g)
+constexpr uint8_t DANGER_STREAK_LIMIT = 10;    // ~170 ms sustained @ 59 FPS before trip
+constexpr double  CREST_WARN_LIMIT    = 4.0;   // Crest Factor (Peak/RMS) Warning
+constexpr double  CREST_DANGER_LIMIT  = 6.0;   // Crest Factor Danger (sharp impact)
+constexpr uint8_t CALIB_STEPS         = 11;    // 0%, 10%, 20%, ..., 100% PWM sweep
 
 // ============================================================
 // Network & iotku.org WebSocket Secure (WSS)
