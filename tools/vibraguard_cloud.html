@@ -18,17 +18,18 @@
       --danger: #ef4444;
     }
     * { box-sizing: border-box; font-family: 'Segoe UI', system-ui, sans-serif; }
-    body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 18px; overflow-x: hidden; }
     header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
       gap: 12px; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border);
     }
-    h1 { margin: 0; font-size: 1.35rem; }
+    .header-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+    h1 { margin: 0; font-size: 1.35rem; line-height: 1.3; }
     .sub { color: var(--muted); font-size: 0.85rem; }
     .btn {
       border: 1px solid var(--border); background: #1e293b; color: var(--text);
       padding: 8px 14px; border-radius: 8px; cursor: pointer; font-weight: 600; font-size: 0.88rem;
-      transition: 0.15s;
+      transition: 0.15s; min-height: 38px;
     }
     .btn:hover:not(:disabled) { filter: brightness(1.15); }
     .btn:disabled { opacity: 0.45; cursor: not-allowed; }
@@ -37,14 +38,27 @@
     .btn-danger { background: #b91c1c; border-color: #ef4444; }
     .btn-warn { background: #b45309; border-color: #f59e0b; }
 
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 12px; padding: 14px; min-width: 0; }
     .conn-bar { display: flex; flex-wrap: wrap; gap: 10px; align-items: flex-end; margin-bottom: 14px; }
     .conn-bar label { display: flex; flex-direction: column; gap: 4px; font-size: 0.78rem; color: var(--muted); }
     .conn-bar input { width: 130px; text-align: left; }
+    .conn-bar .input-host { width: 140px; }
+    .conn-bar .input-id { width: 100px; }
+    .conn-bar .input-pass { width: 120px; }
+    .raw-badge { margin-left: auto; word-break: break-all; }
 
     .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-bottom: 16px; }
     .slider-wrap { display: flex; align-items: center; gap: 10px; margin-left: auto; }
     input[type="range"] { width: 170px; accent-color: var(--accent); }
+
+    .cfg-methods {
+      display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px;
+      margin-bottom: 10px; padding: 8px 10px; background: #090d1a;
+      border-radius: 8px; border: 1px solid var(--border);
+    }
+    .cfg-methods label.sub { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; }
+    .cfg-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(145px, 1fr)); gap: 10px; }
+    .cfg-grid label.sub { display: flex; flex-direction: column; gap: 4px; }
 
     .grid-kpi { display: grid; grid-template-columns: repeat(auto-fit, minmax(165px, 1fr)); gap: 12px; margin-bottom: 16px; }
     .kpi-label { font-size: 0.78rem; color: var(--muted); text-transform: uppercase; }
@@ -54,12 +68,13 @@
     .badge-warn { background: rgba(245,158,11,0.18); color: #fbbf24; }
     .badge-danger { background: rgba(239,68,68,0.22); color: #f87171; }
 
-    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(380px, 1fr)); gap: 14px; margin-bottom: 16px; }
+    .charts { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 14px; margin-bottom: 16px; }
     .chart-box { height: 260px; position: relative; }
     #logBox {
       height: 140px; overflow-y: auto; font-family: Consolas, monospace;
       font-size: 0.8rem; color: #cbd5e1; background: #090d1a;
       padding: 10px; border-radius: 8px; border: 1px solid var(--border);
+      word-break: break-word;
     }
     .modal-backdrop {
       position: fixed; inset: 0; background: rgba(5, 8, 18, 0.82);
@@ -76,6 +91,35 @@
     .modal-metrics {
       background: #090d1a; border: 1px solid var(--border); border-radius: 10px;
       padding: 10px; font-family: Consolas, monospace; font-size: 0.92rem; margin-bottom: 18px;
+      word-break: break-word;
+    }
+    .modal-actions { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; }
+
+    @media (max-width: 640px) {
+      body { padding: 10px; }
+      h1 { font-size: 1.12rem; }
+      header .sub { display: block; margin-top: 2px; font-size: 0.8rem; }
+      .header-actions { width: 100%; }
+      .header-actions .btn { flex: 1 1 130px; }
+      .card { padding: 12px; border-radius: 10px; }
+      .conn-bar label { flex: 1 1 calc(50% - 5px); min-width: 120px; }
+      .conn-bar .input-host,
+      .conn-bar .input-id,
+      .conn-bar .input-pass { width: 100%; }
+      .raw-badge { margin-left: 0; width: 100%; }
+      .controls .btn { flex: 1 1 calc(50% - 5px); font-size: 0.82rem; padding: 9px 10px; }
+      .slider-wrap { width: 100%; margin-left: 0; padding-top: 4px; }
+      input[type="range"] { flex: 1; width: auto; }
+      .cfg-actions { width: 100%; }
+      .cfg-actions .btn { flex: 1 1 140px; font-size: 0.82rem; }
+      .cfg-grid { grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 8px; }
+      .grid-kpi { grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; }
+      .kpi-val { font-size: 1.25rem; }
+      .charts { grid-template-columns: 1fr; gap: 12px; }
+      .chart-box { height: 220px; }
+      .modal-box { padding: 18px; }
+      .modal-title { font-size: 1.35rem; }
+      .modal-actions .btn { flex: 1 1 130px; }
     }
   </style>
 </head>
@@ -85,18 +129,18 @@
       <h1>VibraGuard-Edge Cloud Dashboard <span class="sub">| Monitor &amp; Kendali via iotku.org (WSS + Bit-Packing)</span></h1>
       <div class="sub" id="connText">Status: Terputus</div>
     </div>
-    <div style="display:flex; gap:8px;">
+    <div class="header-actions">
       <button class="btn btn-primary" id="btnConnect">Hubungkan ke iotku.org</button>
       <button class="btn" id="btnDisconnect" disabled>Putuskan</button>
     </div>
   </header>
 
   <section class="card conn-bar">
-    <label>Host<input id="cfgHost" class="btn" value="iotku.org" style="width:140px;"></label>
-    <label>Telemetry ID<input id="cfgTid" class="btn" value="00868" style="width:100px;"></label>
-    <label>Command ID<input id="cfgCid" class="btn" value="00870" style="width:100px;"></label>
-    <label>Passkey<input id="cfgPass" type="password" class="btn" value="123123" style="width:120px;"></label>
-    <span class="sub" id="rawBadge" style="margin-left:auto;">Payload terakhir: -</span>
+    <label>Host<input id="cfgHost" class="btn input-host" value="iotku.org"></label>
+    <label>Telemetry ID<input id="cfgTid" class="btn input-id" value="00868"></label>
+    <label>Command ID<input id="cfgCid" class="btn input-id" value="00870"></label>
+    <label>Passkey<input id="cfgPass" type="password" class="btn input-pass" value="123123"></label>
+    <span class="sub raw-badge" id="rawBadge">Payload terakhir: -</span>
   </section>
 
   <section class="card controls">
@@ -115,13 +159,13 @@
   <section class="card" style="margin-bottom:16px;">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
       <div class="kpi-label">Metode Deteksi &amp; Parameter Anomali (Sinkron ke NVS via 00870)</div>
-      <div style="display:flex; gap:8px; flex-wrap:wrap;">
+      <div class="cfg-actions" style="display:flex; gap:8px; flex-wrap:wrap;">
         <button class="btn" id="btnLoadCfg" disabled>Muat Parameter (NVS)</button>
         <button class="btn btn-warn" id="btnCalibrate" disabled>Kalibrasi Baseline (0-100%)</button>
         <button class="btn btn-primary" id="btnApplyTh" disabled>Terapkan Parameter (NVS)</button>
       </div>
     </div>
-    <div style="display:flex; flex-wrap:wrap; gap:14px; margin-bottom:10px; padding:8px 10px; background:#090d1a; border-radius:8px; border:1px solid var(--border);">
+    <div class="cfg-methods">
       <span class="sub" style="font-weight:700; color:#e2e8f0;">Metode Aktif:</span>
       <label class="sub"><input type="checkbox" id="enThresh" checked> Static Threshold</label>
       <label class="sub"><input type="checkbox" id="enBase" checked> Baseline 0-100% <span id="calibBadge"></span></label>
@@ -131,7 +175,7 @@
       <label class="sub"><input type="checkbox" id="enStall" checked> Motor Stall</label>
       <label class="sub"><input type="checkbox" id="enCa" checked> Current Anomaly</label>
     </div>
-    <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(145px, 1fr)); gap:10px;">
+    <div class="cfg-grid">
       <label class="sub">Warn RMS (g)<input id="thWarn" type="number" step="0.05" min="0.05" class="btn" value="1.0" style="width:100%; text-align:left;"></label>
       <label class="sub">Danger Cutoff (g)<input id="thDanger" type="number" step="0.1" min="0.2" class="btn" value="2.0" style="width:100%; text-align:left;"></label>
       <label class="sub">Streak (frames)<input id="thStreak" type="number" min="1" max="100" class="btn" value="10" style="width:100%; text-align:left;"></label>
@@ -190,7 +234,7 @@
       <h2 class="modal-title" id="faultTitle">MOTOR CUTOFF!</h2>
       <p class="modal-desc" id="faultDesc">Terdeteksi anomali pada motor.</p>
       <div class="modal-metrics" id="faultMetrics">-</div>
-      <div style="display:flex; gap:10px; justify-content:center;">
+      <div class="modal-actions">
         <button class="btn btn-warn" id="btnModalReset">RESET ALARM</button>
         <button class="btn" id="btnModalClose">Tutup Sementara</button>
       </div>
