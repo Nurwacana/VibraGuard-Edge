@@ -64,7 +64,7 @@ constexpr char     DEFAULT_PASSKEY[]  = "vibraguard-passkey";
 constexpr char TOPIC_TELEMETRY[] = "vibraguard/node01/telemetry";
 constexpr char TOPIC_COMMAND[]   = "vibraguard/node01/command";
 
-constexpr uint32_t USB_BAUD_RATE          = 2000000; // 2 Mbps high-speed USB Serial
+constexpr uint32_t USB_BAUD_RATE          = 921600;  // Max stable USB-UART baud (~50 FPS)
 constexpr uint32_t USB_STREAM_INTERVAL_MS = 0;       // Free-running ~60 FPS sliding window
 constexpr uint32_t TELEMETRY_INTERVAL_MS  = 1000;    // 1 Hz MQTT cloud telemetry
 constexpr uint32_t WIFI_PORTAL_TIMEOUT_S  = 20;
