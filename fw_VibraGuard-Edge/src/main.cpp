@@ -20,9 +20,10 @@ Adafruit_INA219 ina219;
 bool imuReady = false;
 bool inaReady = false;
 
+double ringBuf[FFT_SAMPLES] = {0.0};
 double vReal[FFT_SAMPLES];
 double vImag[FFT_SAMPLES];
-float  wavePreview[128]; // 128-point time-domain snapshot for USB Studio
+float  wavePreview[WAVE_PREVIEW_POINTS]; // 32 fresh points/frame for 60 FPS USB Studio
 ArduinoFFT<double> FFT(vReal, vImag, FFT_SAMPLES, SAMPLING_FREQ_HZ);
 
 WebSocketsClient wsClient;
@@ -155,9 +156,12 @@ void acquireAndAnalyzeVibration() {
         return;
     }
 
+    // Shift sliding ring buffer left by NEW_SAMPLES_PER_FRAME
+    const uint16_t keepCount = FFT_SAMPLES - NEW_SAMPLES_PER_FRAME;
+    memmove(ringBuf, ringBuf + NEW_SAMPLES_PER_FRAME, keepCount * sizeof(double));
+
     uint8_t raw[6];
-    double sumMag = 0.0;
-    for (uint16_t i = 0; i < FFT_SAMPLES; i++) {
+    for (uint16_t i = 0; i < NEW_SAMPLES_PER_FRAME; i++) {
         uint32_t tStart = micros();
 
         // Single 6-byte I2C burst read from OUTX_L_A (0x28) for 6.66 kHz speed
@@ -170,27 +174,38 @@ void acquireAndAnalyzeVibration() {
         double ay = ry * ACCEL_SENS_G_LSB;
         double az = rz * ACCEL_SENS_G_LSB;
 
-        double mag = sqrt(ax * ax + ay * ay + az * az);
-        vReal[i] = mag;
-        vImag[i] = 0.0;
-        sumMag += mag;
+        ringBuf[keepCount + i] = sqrt(ax * ax + ay * ay + az * az);
 
         while (micros() - tStart < SAMPLE_PERIOD_US) {
             // Uniform 150 us sampling interval (6.66 kHz)
         }
     }
 
-    // Remove DC component (gravity + static bias), save 128-pt waveform, compute RMS
+    // Compute mean over full 512-sample sliding window
+    double sumMag = 0.0;
+    for (uint16_t i = 0; i < FFT_SAMPLES; i++) {
+        sumMag += ringBuf[i];
+    }
     double meanMag = sumMag / FFT_SAMPLES;
+
     double sumSq = 0.0;
     for (uint16_t i = 0; i < FFT_SAMPLES; i++) {
-        vReal[i] -= meanMag;
+        vReal[i] = ringBuf[i] - meanMag;
+        vImag[i] = 0.0;
         sumSq += vReal[i] * vReal[i];
-        if (i < 128) {
-            wavePreview[i] = static_cast<float>(vReal[i]);
-        }
     }
     lastRmsG = sqrt(sumSq / FFT_SAMPLES);
+
+    // Downsample the 96 newest AC samples into 32 preview points (3:1 peak-preserving)
+    for (uint8_t p = 0; p < WAVE_PREVIEW_POINTS; p++) {
+        double peak = 0.0;
+        uint16_t baseIdx = keepCount + (p * 3);
+        for (uint8_t j = 0; j < 3; j++) {
+            double v = vReal[baseIdx + j];
+            if (fabs(v) > fabs(peak)) peak = v;
+        }
+        wavePreview[p] = static_cast<float>(peak);
+    }
 
     // Compute FFT & normalize magnitudes to true acceleration (g)
     FFT.windowing(FFTWindow::Hamming, FFTDirection::Forward);
@@ -249,19 +264,19 @@ void streamUsbFrame() {
         p["mag"] = round(topMag[k] * 1000.0) / 1000.0;
     }
 
-    // 128-point time-domain waveform (first 128 samples @ 6.66 kHz = 19.2 ms)
+    // 32 fresh time-domain points (~14.4 ms @ 6.66 kHz)
     JsonArray wave = doc["wave"].to<JsonArray>();
-    for (uint16_t i = 0; i < 128; i++) {
+    for (uint8_t i = 0; i < WAVE_PREVIEW_POINTS; i++) {
         wave.add(round(wavePreview[i] * 1000.0) / 1000.0);
     }
 
-    // 64 logarithmically-spaced FFT points across 1..(FFT_SAMPLES/2 - 1) -> ~13 Hz to 3330 Hz
+    // 48 logarithmically-spaced FFT points across 1..(FFT_SAMPLES/2 - 1) -> ~13 Hz to 3330 Hz
     JsonArray spec = doc["fft"].to<JsonArray>();
     const uint16_t maxBin = (FFT_SAMPLES / 2) - 1; // 255
     const double binHz = SAMPLING_FREQ_HZ / static_cast<double>(FFT_SAMPLES);
     uint16_t prevStart = 1;
-    for (uint8_t g = 0; g < 64; g++) {
-        double fracEnd = pow(static_cast<double>(maxBin), (g + 1) / 64.0);
+    for (uint8_t g = 0; g < FFT_LOG_POINTS; g++) {
+        double fracEnd = pow(static_cast<double>(maxBin), (g + 1) / static_cast<double>(FFT_LOG_POINTS));
         uint16_t endBin = static_cast<uint16_t>(round(fracEnd));
         if (endBin <= prevStart) endBin = prevStart + 1;
         if (endBin > maxBin) endBin = maxBin;
@@ -448,7 +463,7 @@ void processSerialCommands() {
 // Arduino Entry Points
 // ============================================================
 void setup() {
-    Serial.begin(921600);
+    Serial.begin(USB_BAUD_RATE);
     delay(300);
 
     pinMode(PIN_MOTOR_DIR1, OUTPUT);

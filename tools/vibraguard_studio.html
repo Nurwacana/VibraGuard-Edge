@@ -87,7 +87,7 @@
       <div class="sub" id="connText">Status: Terputus — Gunakan Chrome / Edge lalu klik Hubungkan USB</div>
     </div>
     <div style="display:flex; gap:8px;">
-      <button class="btn btn-primary" id="btnConnect">Hubungkan USB (921600)</button>
+      <button class="btn btn-primary" id="btnConnect">Hubungkan USB (2 Mbps)</button>
       <button class="btn" id="btnDisconnect" disabled>Putuskan</button>
       <button class="btn" id="btnCsv">Export CSV</button>
     </div>
@@ -220,9 +220,9 @@
           borderColor: "#22c55e",
           backgroundColor: "rgba(34, 197, 94, 0.18)",
           fill: true,
-          borderWidth: 2,
-          pointRadius: 1.5,
-          tension: 0.15
+          borderWidth: 1.5,
+          pointRadius: 0,
+          tension: 0.1
         }]
       },
       options: {
@@ -296,13 +296,14 @@
       document.getElementById("kpiPwr").textContent = "Daya: " + Number(d.pwr).toFixed(1) + " mW";
       document.getElementById("kpiMotorState").textContent = `Motor: ${d.motor ? "ON" : "OFF"} (${d.rev ? "REV" : "FWD"}, PWM ${d.pwm})`;
 
-      if (Array.isArray(d.wave) && d.wave.length === 128) {
-        // Push 8 downsampled points (preserving peak sign) into the 5-second sliding buffer
+      if (Array.isArray(d.wave) && d.wave.length > 0) {
+        // Push 8 downsampled points from the fresh 32-pt frame (~14.4 ms @ 60 FPS) into 5s sliding buffer
+        const step = Math.max(1, Math.floor(d.wave.length / 8));
         for (let g = 0; g < 8; g++) {
           let peak = 0;
-          for (let j = 0; j < 16; j++) {
-            const v = d.wave[g * 16 + j];
-            if (Math.abs(v) > Math.abs(peak)) peak = v;
+          for (let j = 0; j < step; j++) {
+            const idx = g * step + j;
+            if (idx < d.wave.length && Math.abs(d.wave[idx]) > Math.abs(peak)) peak = d.wave[idx];
           }
           timeWaveBuf.shift();
           timeWaveBuf.push(peak);
@@ -335,12 +336,12 @@
       }
       try {
         port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 921600 });
+        await port.open({ baudRate: 2000000 });
         writer = port.writable.getWriter();
         keepReading = true;
         setControlsEnabled(true);
-        document.getElementById("connText").textContent = "Status: Terhubung via USB (921600 baud)";
-        addLog("USB Serial connected @ 921600 baud");
+        document.getElementById("connText").textContent = "Status: Terhubung via USB (2000000 baud | ~60 FPS)";
+        addLog("USB Serial connected @ 2000000 baud");
 
         const decoder = new TextDecoderStream();
         port.readable.pipeTo(decoder.writable);
