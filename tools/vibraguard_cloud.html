@@ -454,46 +454,45 @@
 
     ["enThresh", "enBase", "enCrest", "enFusion", "enOc", "enStall", "enCa"].forEach(id => {
       document.getElementById(id).addEventListener("change", () => {
-        if (!wsCmd || wsCmd.readyState !== WebSocket.OPEN) return;
-        const payload = {
-          en_th: document.getElementById("enThresh").checked,
-          en_base: document.getElementById("enBase").checked,
-          en_crst: document.getElementById("enCrest").checked,
-          en_fus: document.getElementById("enFusion").checked,
-          en_oc: document.getElementById("enOc").checked,
-          en_stl: document.getElementById("enStall").checked,
-          en_ca: document.getElementById("enCa").checked
-        };
-        wsCmd.send(JSON.stringify(payload));
-        addLog("TX Method Toggles (00870) -> " + JSON.stringify(payload));
+        sendCommand({
+          methods: {
+            th: document.getElementById("enThresh").checked,
+            base: document.getElementById("enBase").checked,
+            crst: document.getElementById("enCrest").checked,
+            fus: document.getElementById("enFusion").checked
+          }
+        }, "TOGGLE METHODS");
       });
     });
 
     document.getElementById("btnApplyTh").addEventListener("click", () => {
       if (!wsCmd || wsCmd.readyState !== WebSocket.OPEN) return;
-      const payload = {
-        warn_g: Number(document.getElementById("thWarn").value),
-        dng_g: Number(document.getElementById("thDanger").value),
-        streak: Number(document.getElementById("thStreak").value),
-        base_wm: Number(document.getElementById("thBaseWm").value),
-        base_dm: Number(document.getElementById("thBaseDm").value),
-        crst_w: Number(document.getElementById("thCrstW").value),
-        crst_d: Number(document.getElementById("thCrstD").value),
-        fus_m: Number(document.getElementById("thFusM").value),
-        oc_ma: Number(document.getElementById("thOcMa").value),
-        ca_m: Number(document.getElementById("thCaM").value),
-        tel_ms: Number(document.getElementById("thTelMs").value),
-        en_th: document.getElementById("enThresh").checked,
-        en_base: document.getElementById("enBase").checked,
-        en_crst: document.getElementById("enCrest").checked,
-        en_fus: document.getElementById("enFusion").checked,
-        en_oc: document.getElementById("enOc").checked,
-        en_stl: document.getElementById("enStall").checked,
-        en_ca: document.getElementById("enCa").checked
-      };
-      const str = JSON.stringify(payload);
+      const flags =
+        (document.getElementById("enThresh").checked ? 1 : 0) |
+        (document.getElementById("enBase").checked ? 2 : 0) |
+        (document.getElementById("enCrest").checked ? 4 : 0) |
+        (document.getElementById("enFusion").checked ? 8 : 0) |
+        (document.getElementById("enOc").checked ? 16 : 0) |
+        (document.getElementById("enStall").checked ? 32 : 0) |
+        (document.getElementById("enCa").checked ? 128 : 0);
+      const dngG = Number(document.getElementById("thDanger").value);
+      const str = [
+        "CFG",
+        document.getElementById("thWarn").value,
+        document.getElementById("thDanger").value,
+        document.getElementById("thStreak").value,
+        document.getElementById("thBaseWm").value,
+        document.getElementById("thBaseDm").value,
+        document.getElementById("thCrstW").value,
+        document.getElementById("thCrstD").value,
+        document.getElementById("thFusM").value,
+        document.getElementById("thOcMa").value,
+        document.getElementById("thCaM").value,
+        document.getElementById("thTelMs").value,
+        flags
+      ].join("#");
       wsCmd.send(str);
-      document.getElementById("kpiRms").previousElementSibling.textContent = `Getaran RMS (Cutoff ${payload.dng_g.toFixed(1)} g)`;
+      document.getElementById("kpiRms").previousElementSibling.textContent = `Getaran RMS (Cutoff ${dngG.toFixed(1)} g)`;
       addLog(`TX Config (00870) -> ${str}`);
     });
   </script>

@@ -535,6 +535,39 @@ void handleCommandPayload(const String& payload) {
         publishConfigToCloud();
         return;
     }
+    if (cmd.startsWith("CFG#")) {
+        // Compact '#'-delimited config from Cloud (no JSON/{}/" for iotku.org compatibility):
+        // CFG#warn#dng#streak#bwm#bdm#cw#cd#fm#oc#cam#tel_ms#flags
+        float v[10] = {0};
+        uint32_t tMs = 1000;
+        uint8_t fl = 0;
+        int parsed = sscanf(cmd.c_str(), "CFG#%f#%f#%f#%f#%f#%f#%f#%f#%f#%f#%lu#%hhu",
+                            &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7], &v[8], &v[9], &tMs, &fl);
+        if (parsed >= 12) {
+            cfg.warnRmsG          = constrain(static_cast<double>(v[0]), 0.05, 15.0);
+            cfg.dangerRmsG        = constrain(static_cast<double>(v[1]), cfg.warnRmsG, 16.0);
+            cfg.dangerStreakLimit = static_cast<uint8_t>(constrain(static_cast<int>(v[2]), 1, 100));
+            cfg.baseWarnMult      = constrain(static_cast<double>(v[3]), 1.1, 10.0);
+            cfg.baseDangerMult    = constrain(static_cast<double>(v[4]), cfg.baseWarnMult, 20.0);
+            cfg.crestWarn         = constrain(static_cast<double>(v[5]), 1.5, 20.0);
+            cfg.crestDanger       = constrain(static_cast<double>(v[6]), cfg.crestWarn, 30.0);
+            cfg.fusionMult        = constrain(static_cast<double>(v[7]), 1.1, 10.0);
+            cfg.overcurrentMa     = constrain(static_cast<double>(v[8]), 100.0, 5000.0);
+            cfg.currAnomMult      = constrain(static_cast<double>(v[9]), 1.1, 10.0);
+            cfg.telemetryMs       = max<uint32_t>(500, tMs);
+            cfg.enThresh          = (fl & 1) != 0;
+            cfg.enBaseline        = (fl & 2) != 0;
+            cfg.enCrest           = (fl & 4) != 0;
+            cfg.enFusion          = (fl & 8) != 0;
+            cfg.enOvercurrent     = (fl & 16) != 0;
+            cfg.enStall           = (fl & 32) != 0;
+            cfg.enCurrAnom        = (fl & 128) != 0;
+            saveConfigToNvs();
+            publishConfigToCloud();
+            Serial.println(F("{\"type\":\"log\",\"msg\":\"[IOTKU-CFG] Parameters updated & saved to NVS!\"}"));
+        }
+        return;
+    }
     if (cmd.equalsIgnoreCase("CALIBRATE")) {
         runBaselineCalibration();
         return;
@@ -793,8 +826,15 @@ void runBaselineCalibration() {
             delay(5);
         }
 
-        // 2. Wait 1.5s for RPM & INA219 inrush current to fully settle
-        delay(1500);
+        // 2. Wait 1.5s for RPM & INA219 inrush current to settle while keeping USB & WSS alive
+        uint32_t settleStart = millis();
+        while (millis() - settleStart < 1500) {
+            if (WiFi.status() == WL_CONNECTED) {
+                wsTelemetry.loop();
+                wsCommand.loop();
+            }
+            delay(10);
+        }
 
         // 3. Average 3 consecutive windows for clean baseline
         double sumRms = 0.0;
