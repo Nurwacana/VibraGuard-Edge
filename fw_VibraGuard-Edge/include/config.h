@@ -4,20 +4,41 @@
 // ============================================================
 // VibraGuard-Edge Hardware Pinout (ESP32 DevKit v1)
 // ============================================================
-constexpr uint8_t PIN_I2C_SDA     = 21;
-constexpr uint8_t PIN_I2C_SCL     = 22;
-constexpr uint8_t PIN_MOTOR_RELAY = 26;  // Active HIGH relay / MOSFET gate
-constexpr uint8_t PIN_BUZZER      = 27;  // Active HIGH buzzer / alarm LED
-constexpr uint8_t PIN_STATUS_LED  = 2;   // Built-in blue LED
+// I2C Bus 0 (Wire): INA219 Current & Bus Voltage (12V / 24V)
+constexpr uint8_t PIN_INA_SDA = 21;
+constexpr uint8_t PIN_INA_SCL = 22;
+
+// I2C Bus 1 (Wire1): SparkFun LSM6DSO Vibration Sensor
+constexpr uint8_t PIN_IMU_SDA = 26;
+constexpr uint8_t PIN_IMU_SCL = 27;
+
+// Motor Driver BTN7970B (PWM + 2 DIR)
+constexpr uint8_t PIN_MOTOR_PWM  = 25;
+constexpr uint8_t PIN_MOTOR_DIR1 = 33;
+constexpr uint8_t PIN_MOTOR_DIR2 = 32;
+
+// Status & Optional Alarm Indicator
+constexpr uint8_t PIN_BUZZER     = 14;  // Optional alarm buzzer / LED
+constexpr uint8_t PIN_STATUS_LED = 2;   // Built-in blue LED
+
+// ============================================================
+// Motor BTN7970B LEDC PWM Configuration (Target ~500 RPM)
+// ============================================================
+constexpr uint8_t  PWM_CHANNEL       = 0;
+constexpr uint32_t PWM_FREQ_HZ       = 20000;  // 20 kHz silent PWM
+constexpr uint8_t  PWM_RESOLUTION    = 8;      // 0..255
+constexpr uint16_t TARGET_RPM        = 500;    // 500 RPM -> 8.33 Hz fundamental
+constexpr uint8_t  MOTOR_DEFAULT_PWM = 128;    // Tune via Serial/MQTT "PWM:<0-255>"
 
 // ============================================================
 // SparkFun LSM6DSO & Edge FFT / RMS Configuration
 // ============================================================
 constexpr uint16_t FFT_SAMPLES      = 256;
-constexpr double   SAMPLING_FREQ_HZ = 500.0;   // 2000 us/sample -> Nyquist 250 Hz
+constexpr double   SAMPLING_FREQ_HZ = 500.0;   // 2000 us/sample -> Nyquist 250 Hz, bin 1.95 Hz
 constexpr uint32_t SAMPLE_PERIOD_US = static_cast<uint32_t>(1000000.0 / SAMPLING_FREQ_HZ);
 constexpr uint8_t  ACCEL_RANGE_G    = 4;       // +/- 4g
-constexpr uint16_t ACCEL_ODR_HZ     = 833;     // Sensor internal ODR >= sampling rate
+constexpr uint16_t ACCEL_ODR_HZ     = 833;     // Internal ODR >= sampling rate
+constexpr uint8_t  TOP_FFT_PEAKS    = 3;       // Log top 3 dominant vibration frequencies
 
 // ============================================================
 // Edge Protection Thresholds (Tune after baseline test)
