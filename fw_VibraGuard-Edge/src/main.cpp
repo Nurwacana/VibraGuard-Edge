@@ -400,20 +400,16 @@ void publishTelemetry() {
         return;
     }
 
-    JsonDocument doc;
-    doc["rms"] = round(lastRmsG * 10000.0) / 10000.0;
-    doc["vel_mms"] = round(lastVelRmsMmS * 100.0) / 100.0;
-    doc["peak_hz"] = round(topFreqHz[0] * 100.0) / 100.0;
-    doc["vbus_v"] = round(busVoltageV * 100.0) / 100.0;
-    doc["current_ma"] = round(currentMa * 10.0) / 10.0;
-    doc["pwm"] = motorPwm;
-    doc["status"] = lastStatus;
-    doc["motor"] = motorState;
-    doc["alarm"] = alarmState;
-
-    String out;
-    serializeJson(doc, out);
-    wsTelemetry.sendTXT(out);
+    // Ultra-compact '#'-delimited string: rms#vel_mms#peak_hz#vbus#curr_ma#status(N/W/D)
+    char payload[48];
+    snprintf(payload, sizeof(payload), "%.2f#%.1f#%.1f#%.1f#%.0f#%c",
+             lastRmsG,
+             lastVelRmsMmS,
+             topFreqHz[0],
+             busVoltageV,
+             currentMa,
+             lastStatus[0]);
+    wsTelemetry.sendTXT(payload);
 }
 
 void startWssClients() {
