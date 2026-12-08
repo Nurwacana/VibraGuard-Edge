@@ -61,6 +61,22 @@
       font-size: 0.8rem; color: #cbd5e1; background: #090d1a;
       padding: 10px; border-radius: 8px; border: 1px solid var(--border);
     }
+    .modal-backdrop {
+      position: fixed; inset: 0; background: rgba(5, 8, 18, 0.82);
+      display: none; align-items: center; justify-content: center; z-index: 9999; padding: 20px;
+    }
+    .modal-backdrop.show { display: flex; }
+    .modal-box {
+      max-width: 540px; width: 100%; background: #1a1020; border: 2px solid var(--danger);
+      border-radius: 16px; padding: 26px; text-align: center;
+      box-shadow: 0 0 45px rgba(239, 68, 68, 0.45);
+    }
+    .modal-title { font-size: 1.7rem; font-weight: 800; color: #f87171; margin: 0 0 8px; }
+    .modal-desc { font-size: 1.05rem; color: #e2e8f0; margin: 0 0 14px; line-height: 1.45; }
+    .modal-metrics {
+      background: #090d1a; border: 1px solid var(--border); border-radius: 10px;
+      padding: 10px; font-family: Consolas, monospace; font-size: 0.92rem; margin-bottom: 18px;
+    }
   </style>
 </head>
 <body>
@@ -168,7 +184,7 @@
   </section>
 
   <script>
-    let wsTel = null, wsCmd = null, currentRev = false;
+    let wsTel = null, wsCmd = null, currentRev = false, faultDismissed = false;
     const MAX_PTS = 60;
     const labels = [], rmsArr = [], velArr = [], vbusArr = [], currArr = [];
 
@@ -287,6 +303,23 @@
       badge.textContent = d.status;
       badge.className = "badge " + (d.status === "NORMAL" ? "badge-ok" : d.status === "WARNING" ? "badge-warn" : "badge-danger");
 
+      const isFault = d.alarm || d.status === "DANGER" || d.status === "OVERCURRENT" || d.status === "MOTOR_STALL";
+      if (!isFault) {
+        faultDismissed = false;
+        document.getElementById("faultModal").classList.remove("show");
+      } else if (!faultDismissed) {
+        const descMap = {
+          DANGER: "Getaran / Imbalance atau benturan melebihi batas aman! Motor dimatikan otomatis.",
+          OVERCURRENT: "Arus motor (INA219) melebihi batas Overcurrent! Periksa beban atau hubung singkat.",
+          MOTOR_STALL: "Motor terdeteksi MACET (Stall): arus tinggi tetapi poros tidak bergetar/berputar!"
+        };
+        document.getElementById("faultTitle").textContent = "MASALAH MOTOR: " + d.status;
+        document.getElementById("faultDesc").textContent = descMap[d.status] || "Proteksi darurat aktif (Auto-Cutoff).";
+        document.getElementById("faultMetrics").textContent =
+          `RMS: ${d.rms.toFixed(2)} g | Vel: ${d.vel.toFixed(1)} mm/s | Peak: ${d.hz} Hz | Vbus: ${d.vbus.toFixed(1)} V | Arus: ${d.curr} mA`;
+        document.getElementById("faultModal").classList.add("show");
+      }
+
       labels.push(timeStr);
       rmsArr.push(d.rms);
       velArr.push(d.vel);
@@ -382,7 +415,16 @@
       currentRev = !currentRev;
       sendCommand({ rev: currentRev }, currentRev ? "REV" : "FWD");
     });
-    document.getElementById("btnReset").addEventListener("click", () => sendCommand({ reset: true }, "RESET"));
+    document.getElementById("btnReset").addEventListener("click", () => { faultDismissed = false; sendCommand({ reset: true }, "RESET"); });
+    document.getElementById("btnModalReset").addEventListener("click", () => {
+      faultDismissed = false;
+      document.getElementById("faultModal").classList.remove("show");
+      sendCommand({ reset: true }, "RESET");
+    });
+    document.getElementById("btnModalClose").addEventListener("click", () => {
+      faultDismissed = true;
+      document.getElementById("faultModal").classList.remove("show");
+    });
     document.getElementById("btn500").addEventListener("click", () => {
       document.getElementById("pwmSlider").value = 128;
       document.getElementById("pwmVal").textContent = "128";
@@ -447,5 +489,16 @@
       addLog(`TX Config (00870) -> ${str}`);
     });
   </script>
+  <div class="modal-backdrop" id="faultModal">
+    <div class="modal-box">
+      <h2 class="modal-title" id="faultTitle">MOTOR CUTOFF!</h2>
+      <p class="modal-desc" id="faultDesc">Terdeteksi anomali pada motor.</p>
+      <div class="modal-metrics" id="faultMetrics">-</div>
+      <div style="display:flex; gap:10px; justify-content:center;">
+        <button class="btn btn-warn" id="btnModalReset">RESET ALARM</button>
+        <button class="btn" id="btnModalClose">Tutup Sementara</button>
+      </div>
+    </div>
+  </div>
 </body>
 </html>

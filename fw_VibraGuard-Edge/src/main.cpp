@@ -111,8 +111,19 @@ void applyActuators(bool immediateStop = false) {
         digitalWrite(PIN_MOTOR_DIR2, LOW);
     }
     ledcWrite(PWM_CHANNEL, currentAppliedPwm);
-    digitalWrite(PIN_BUZZER, alarmState ? HIGH : LOW);
     (void)targetPwm;
+}
+
+void updateStatusLed() {
+    if (alarmState) {
+        // Fast blink (150ms) on built-in GPIO 2 LED when alarm/cutoff is active
+        digitalWrite(PIN_STATUS_LED, ((millis() / 150) % 2) ? HIGH : LOW);
+    } else if (wsTelemetryConnected && wsCommandConnected) {
+        digitalWrite(PIN_STATUS_LED, HIGH);
+    } else {
+        // Slow heartbeat (1000ms) when offline
+        digitalWrite(PIN_STATUS_LED, ((millis() / 1000) % 2) ? HIGH : LOW);
+    }
 }
 
 void updateMotorRamp() {
@@ -998,16 +1009,16 @@ void setup() {
 
     pinMode(PIN_MOTOR_DIR1, OUTPUT);
     pinMode(PIN_MOTOR_DIR2, OUTPUT);
-    pinMode(PIN_BUZZER, OUTPUT);
     pinMode(PIN_STATUS_LED, OUTPUT);
 
     ledcSetup(PWM_CHANNEL, PWM_FREQ_HZ, PWM_RESOLUTION);
     ledcAttachPin(PIN_MOTOR_PWM, PWM_CHANNEL);
     applyActuators();
 
-    digitalWrite(PIN_BUZZER, HIGH);
-    delay(80);
-    digitalWrite(PIN_BUZZER, LOW);
+    // Brief built-in LED self-test
+    digitalWrite(PIN_STATUS_LED, HIGH);
+    delay(120);
+    digitalWrite(PIN_STATUS_LED, LOW);
 
     // I2C Bus 0 (INA219 on D21/D22)
     Wire.begin(PIN_INA_SDA, PIN_INA_SCL);
@@ -1043,7 +1054,7 @@ void loop() {
         wsCommand.loop();
     }
 
-    digitalWrite(PIN_STATUS_LED, (wsTelemetryConnected && wsCommandConnected) ? HIGH : LOW);
+    updateStatusLed();
 
     uint32_t now = millis();
     if (now - lastUsbStreamMs >= USB_STREAM_INTERVAL_MS) {

@@ -17,9 +17,8 @@ constexpr uint8_t PIN_MOTOR_PWM  = 25;
 constexpr uint8_t PIN_MOTOR_DIR1 = 33;
 constexpr uint8_t PIN_MOTOR_DIR2 = 32;
 
-// Status & Optional Alarm Indicator
-constexpr uint8_t PIN_BUZZER     = 14;  // Optional alarm buzzer / LED
-constexpr uint8_t PIN_STATUS_LED = 2;   // Built-in blue LED
+// Built-in Status & Alarm Indicator (ESP32 DevKit v1)
+constexpr uint8_t PIN_STATUS_LED  = 2;   // Built-in blue LED (fast blink = alarm, solid = WSS OK)
 
 // ============================================================
 // Motor BTN7970B LEDC PWM Configuration (Target ~500 RPM)
