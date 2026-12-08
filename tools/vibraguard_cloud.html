@@ -136,7 +136,7 @@
   </section>
 
   <script>
-    let wsTel = null, wsCmd = null;
+    let wsTel = null, wsCmd = null, currentRev = false;
     const MAX_PTS = 60;
     const labels = [], rmsArr = [], velArr = [], vbusArr = [], currArr = [];
 
@@ -241,13 +241,24 @@
       pwrChart.update("none");
     }
 
-    function sendCommand(cmd) {
+    function encodeCommandB64({ motor = null, rev = null, reset = false, pwm = null }) {
+      let c = 0x02; // magic bits [1..0] = 0b10
+      if (motor !== null) { c |= (1 << 15); if (motor) c |= (1 << 14); }
+      if (rev !== null)   { c |= (1 << 13); if (rev)   c |= (1 << 12); }
+      if (reset)          { c |= (1 << 11); }
+      if (pwm !== null)   { c |= (1 << 10) | ((Math.max(0, Math.min(255, pwm)) & 0xFF) << 2); }
+      const b0 = (c >> 8) & 0xFF, b1 = c & 0xFF;
+      return btoa(String.fromCharCode(b0, b1));
+    }
+
+    function sendCommand(opts, label) {
       if (!wsCmd || wsCmd.readyState !== WebSocket.OPEN) {
         addLog("Command WS belum terhubung!");
         return;
       }
-      wsCmd.send(cmd);
-      addLog("TX Command (00870) -> " + cmd);
+      const b64 = encodeCommandB64(opts);
+      wsCmd.send(b64);
+      addLog(`TX BinCmd (00870) -> ${b64} [${label}]`);
     }
 
     document.getElementById("btnConnect").addEventListener("click", () => {
@@ -291,19 +302,22 @@
       document.getElementById("connText").textContent = "Status: Terputus";
     });
 
-    document.getElementById("btnOn").addEventListener("click", () => sendCommand("ON"));
-    document.getElementById("btnOff").addEventListener("click", () => sendCommand("OFF"));
-    document.getElementById("btnRev").addEventListener("click", () => sendCommand("REV"));
-    document.getElementById("btnReset").addEventListener("click", () => sendCommand("RESET"));
+    document.getElementById("btnOn").addEventListener("click", () => sendCommand({ motor: true }, "MOTOR ON"));
+    document.getElementById("btnOff").addEventListener("click", () => sendCommand({ motor: false }, "MOTOR OFF"));
+    document.getElementById("btnRev").addEventListener("click", () => {
+      currentRev = !currentRev;
+      sendCommand({ rev: currentRev }, currentRev ? "REV" : "FWD");
+    });
+    document.getElementById("btnReset").addEventListener("click", () => sendCommand({ reset: true }, "RESET"));
     document.getElementById("btn500").addEventListener("click", () => {
       document.getElementById("pwmSlider").value = 128;
       document.getElementById("pwmVal").textContent = "128";
-      sendCommand("PWM:128");
+      sendCommand({ pwm: 128 }, "PWM=128");
     });
 
     const slider = document.getElementById("pwmSlider");
     slider.addEventListener("input", () => { document.getElementById("pwmVal").textContent = slider.value; });
-    slider.addEventListener("change", () => sendCommand("PWM:" + slider.value));
+    slider.addEventListener("change", () => sendCommand({ pwm: Number(slider.value) }, "PWM=" + slider.value));
   </script>
 </body>
 </html>

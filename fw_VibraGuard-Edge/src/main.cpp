@@ -325,6 +325,29 @@ void handleCommandPayload(const String& payload) {
     String cmd = payload;
     cmd.trim();
 
+    // 1. Fast 2-byte (16-bit) Bit-Packed Base64 Command (4 chars) from iotku.org:
+    // [15] has_motor | [14] motor_on | [13] has_rev | [12] rev | [11] reset | [10] has_pwm | [9..2] pwm(8b) | [1..0] magic(0b10)
+    if (cmd.length() == 4) {
+        uint8_t raw[4] = {0};
+        size_t outLen = 0;
+        if (mbedtls_base64_decode(raw, sizeof(raw), &outLen,
+                                  reinterpret_cast<const unsigned char*>(cmd.c_str()), 4) == 0 &&
+            outLen == 2) {
+            uint16_t c = (static_cast<uint16_t>(raw[0]) << 8) | raw[1];
+            if ((c & 0x03) == 0x02) {
+                if (c & (1 << 11)) resetAlarm("IOTKU-BIN");
+                if (c & (1 << 10)) setMotorPwm(static_cast<uint8_t>((c >> 2) & 0xFF), "IOTKU-BIN");
+                if (c & (1 << 13)) {
+                    motorReverse = (c & (1 << 12)) != 0;
+                    applyActuators();
+                }
+                if (c & (1 << 15)) setMotor((c & (1 << 14)) != 0, "IOTKU-BIN");
+                return;
+            }
+        }
+    }
+
+    // 2. Fallback plain-text commands (USB / legacy)
     if (cmd.equalsIgnoreCase("ON")) {
         setMotor(true, "IOTKU");
         return;
@@ -346,25 +369,6 @@ void handleCommandPayload(const String& payload) {
         int val = constrain(cmd.substring(4).toInt(), 0, 255);
         setMotorPwm(static_cast<uint8_t>(val), "IOTKU");
         return;
-    }
-
-    JsonDocument doc;
-    DeserializationError err = deserializeJson(doc, cmd);
-    if (!err) {
-        if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
-            resetAlarm("IOTKU-JSON");
-        }
-        if (doc["pwm"].is<int>()) {
-            int val = constrain(doc["pwm"].as<int>(), 0, 255);
-            setMotorPwm(static_cast<uint8_t>(val), "IOTKU-JSON");
-        }
-        if (doc["reverse"].is<bool>()) {
-            motorReverse = doc["reverse"].as<bool>();
-            applyActuators();
-        }
-        if (doc["motor"].is<bool>()) {
-            setMotor(doc["motor"].as<bool>(), "IOTKU-JSON");
-        }
     }
 }
 
