@@ -15,7 +15,7 @@
 | **Edge Computing (Soal 3b)** | ESP32 DevKit v1 menghitung **RMS getaran** dan **FFT (Peak Frequency)** secara lokal (256 sampel @ 1000 Hz). Jika **RMS > ambang bahaya**, ESP32 otomatis memutus motor & menyalakan alarm **meski internet terputus**. |
 | **Adaptif Wi-Fi (Soal 3a)** | Menggunakan **WiFiManager** (Captive Portal) agar SSID & password dapat diatur via HP tanpa *hard-code* / *compile* ulang. |
 | **Network Layer (Soal 2a-b)** | Koneksi ke Broker MQTT **`iotku.org`** via protokol aman **WSS (WebSocket Secure)** + **Passkey**. |
-| **Topik MQTT** | - **Telemetry (Publish):** `vibraguard/node01/telemetry` (JSON: `rms`, `peak_hz`, `status`, `motor_on`)<br>- **Command (Subscribe):** `vibraguard/node01/command` (ON/OFF motor, reset alarm) |
+| **Topik MQTT / iotku.org** | - **Telemetry (Publish - ID `00868`):** `VibraGuard_Telemetry` (JSON: `rms`, `vel_mms`, `peak_hz`, `vbus_v`, `current_ma`, `status`, `motor`, `alarm`)<br>- **Command (Subscribe - ID `00870`):** `VibraGuard_Command` (`ON`, `OFF`, `REV`, `PWM:<0-255>`, `RESET`)<br>- **Passkey:** `123123` (via WSS `iotku.org:443`) |
 | **Application Layer (Soal 2c)** | **Dashboard Web** (atau Kodular) terhubung langsung ke `iotku.org` via WSS untuk memantau angka RMS, Peak Frequency (Hz), status mesin *real-time*, dan tombol kendali aktuator. |
 
 ---

@@ -4,7 +4,6 @@
 #include <Preferences.h>
 #include <WiFiManager.h>
 #include <WebSocketsClient.h>
-#include <MQTTPubSubClient.h>
 #include <ArduinoJson.h>
 #include <SparkFunLSM6DSO.h>
 #include <Adafruit_INA219.h>
@@ -26,12 +25,14 @@ double vImag[FFT_SAMPLES];
 float  wavePreview[WAVE_PREVIEW_POINTS]; // 32 fresh points/frame for 60 FPS USB Studio
 ArduinoFFT<double> FFT(vReal, vImag, FFT_SAMPLES, SAMPLING_FREQ_HZ);
 
-WebSocketsClient wsClient;
-MQTTPubSubClient mqttClient;
+WebSocketsClient wsTelemetry;
+WebSocketsClient wsCommand;
 Preferences prefs;
 
-char mqttPasskey[48] = {0};
+char iotkuPasskey[48] = {0};
 bool shouldSaveConfig = false;
+bool wsTelemetryConnected = false;
+bool wsCommandConnected = false;
 
 // Motor & Alarm State
 bool motorState = false;
@@ -54,7 +55,6 @@ float powerMw = 0.0f;
 
 uint32_t lastUsbStreamMs = 0;
 uint32_t lastTelemetryMs = 0;
-uint32_t lastMqttRetryMs = 0;
 
 // ============================================================
 // BTN7970B Motor Driver & Alarm Helpers
@@ -260,7 +260,7 @@ void streamUsbFrame() {
     doc["vbus"] = round(busVoltageV * 100.0) / 100.0;
     doc["curr"] = round(currentMa * 10.0) / 10.0;
     doc["pwr"] = round(powerMw * 10.0) / 10.0;
-    doc["mqtt"] = mqttClient.isConnected();
+    doc["mqtt"] = wsTelemetryConnected && wsCommandConnected;
 
     JsonArray peaks = doc["peaks"].to<JsonArray>();
     for (uint8_t k = 0; k < TOP_FFT_PEAKS; k++) {
@@ -305,27 +305,32 @@ void streamUsbFrame() {
 }
 
 // ============================================================
-// MQTT Command Handler & Telemetry Publish
+// iotku.org WebSocket Secure (WSS) Handlers (00868 & 00870)
 // ============================================================
 void handleCommandPayload(const String& payload) {
     String cmd = payload;
     cmd.trim();
 
     if (cmd.equalsIgnoreCase("ON")) {
-        setMotor(true, "MQTT");
+        setMotor(true, "IOTKU");
         return;
     }
     if (cmd.equalsIgnoreCase("OFF")) {
-        setMotor(false, "MQTT");
+        setMotor(false, "IOTKU");
+        return;
+    }
+    if (cmd.equalsIgnoreCase("REV")) {
+        motorReverse = !motorReverse;
+        applyActuators();
         return;
     }
     if (cmd.equalsIgnoreCase("RESET")) {
-        resetAlarm("MQTT");
+        resetAlarm("IOTKU");
         return;
     }
     if (cmd.startsWith("PWM:") || cmd.startsWith("pwm:")) {
         int val = constrain(cmd.substring(4).toInt(), 0, 255);
-        setMotorPwm(static_cast<uint8_t>(val), "MQTT");
+        setMotorPwm(static_cast<uint8_t>(val), "IOTKU");
         return;
     }
 
@@ -333,72 +338,69 @@ void handleCommandPayload(const String& payload) {
     DeserializationError err = deserializeJson(doc, cmd);
     if (!err) {
         if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
-            resetAlarm("MQTT-JSON");
+            resetAlarm("IOTKU-JSON");
         }
         if (doc["pwm"].is<int>()) {
             int val = constrain(doc["pwm"].as<int>(), 0, 255);
-            setMotorPwm(static_cast<uint8_t>(val), "MQTT-JSON");
+            setMotorPwm(static_cast<uint8_t>(val), "IOTKU-JSON");
         }
         if (doc["reverse"].is<bool>()) {
             motorReverse = doc["reverse"].as<bool>();
             applyActuators();
         }
         if (doc["motor"].is<bool>()) {
-            setMotor(doc["motor"].as<bool>(), "MQTT-JSON");
+            setMotor(doc["motor"].as<bool>(), "IOTKU-JSON");
         }
     }
 }
 
-void publishTelemetry(bool criticalAlert = false) {
-    if (!mqttClient.isConnected()) {
+void onTelemetryWsEvent(WStype_t type, uint8_t* payload, size_t length) {
+    (void)payload;
+    (void)length;
+    if (type == WStype_CONNECTED) {
+        wsTelemetryConnected = true;
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WSS] Telemetry (00868) CONNECTED\"}"));
+    } else if (type == WStype_DISCONNECTED) {
+        wsTelemetryConnected = false;
+    }
+}
+
+void onCommandWsEvent(WStype_t type, uint8_t* payload, size_t length) {
+    if (type == WStype_CONNECTED) {
+        wsCommandConnected = true;
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WSS] Command (00870) CONNECTED\"}"));
+    } else if (type == WStype_DISCONNECTED) {
+        wsCommandConnected = false;
+    } else if (type == WStype_TEXT) {
+        String raw = String(reinterpret_cast<const char*>(payload)).substring(0, length);
+        JsonDocument doc;
+        if (deserializeJson(doc, raw) == DeserializationError::Ok) {
+            if (doc["nilai"].is<const char*>()) {
+                handleCommandPayload(String(doc["nilai"].as<const char*>()));
+            }
+        }
+    }
+}
+
+void publishTelemetry() {
+    if (!wsTelemetryConnected) {
         return;
     }
 
     JsonDocument doc;
-    doc["device"] = MQTT_DEVICE_ID;
     doc["rms"] = round(lastRmsG * 10000.0) / 10000.0;
     doc["vel_mms"] = round(lastVelRmsMmS * 100.0) / 100.0;
     doc["peak_hz"] = round(topFreqHz[0] * 100.0) / 100.0;
-    doc["peak_mag"] = round(topMag[0] * 1000.0) / 1000.0;
-
-    JsonArray peaks = doc["top_peaks"].to<JsonArray>();
-    for (uint8_t k = 0; k < TOP_FFT_PEAKS; k++) {
-        JsonObject p = peaks.add<JsonObject>();
-        p["hz"] = round(topFreqHz[k] * 100.0) / 100.0;
-        p["mag"] = round(topMag[k] * 1000.0) / 1000.0;
-    }
-
     doc["vbus_v"] = round(busVoltageV * 100.0) / 100.0;
     doc["current_ma"] = round(currentMa * 10.0) / 10.0;
-    doc["power_mw"] = round(powerMw * 10.0) / 10.0;
     doc["pwm"] = motorPwm;
     doc["status"] = lastStatus;
     doc["motor"] = motorState;
     doc["alarm"] = alarmState;
-    doc["rssi"] = WiFi.RSSI();
 
     String out;
     serializeJson(doc, out);
-
-    uint8_t qos = criticalAlert ? 1 : 0;
-    mqttClient.publish(TOPIC_TELEMETRY, out, false, qos);
-}
-
-void connectMqttIfReady() {
-    if (WiFi.status() != WL_CONNECTED || !wsClient.isConnected() || mqttClient.isConnected()) {
-        return;
-    }
-    if (millis() - lastMqttRetryMs < 3000) {
-        return;
-    }
-    lastMqttRetryMs = millis();
-
-    if (mqttClient.connect(MQTT_DEVICE_ID, MQTT_USERNAME, mqttPasskey)) {
-        mqttClient.subscribe(TOPIC_COMMAND, [](const String& payload, const size_t size) {
-            (void)size;
-            handleCommandPayload(payload);
-        });
-    }
+    wsTelemetry.sendTXT(out);
 }
 
 // ============================================================
@@ -411,13 +413,13 @@ void saveConfigCallback() {
 void setupWiFi() {
     prefs.begin("vibraguard", false);
     String savedKey = prefs.getString("passkey", DEFAULT_PASSKEY);
-    strncpy(mqttPasskey, savedKey.c_str(), sizeof(mqttPasskey) - 1);
+    strncpy(iotkuPasskey, savedKey.c_str(), sizeof(iotkuPasskey) - 1);
 
     WiFiManager wm;
     wm.setSaveConfigCallback(saveConfigCallback);
     wm.setConfigPortalTimeout(WIFI_PORTAL_TIMEOUT_S);
 
-    WiFiManagerParameter customPasskey("passkey", "MQTT Passkey", mqttPasskey, sizeof(mqttPasskey));
+    WiFiManagerParameter customPasskey("passkey", "iotku.org Passkey", iotkuPasskey, sizeof(iotkuPasskey));
     wm.addParameter(&customPasskey);
 
     bool res = wm.autoConnect("VibraGuard-Setup", "12345678");
@@ -426,14 +428,21 @@ void setupWiFi() {
     }
 
     if (shouldSaveConfig) {
-        strncpy(mqttPasskey, customPasskey.getValue(), sizeof(mqttPasskey) - 1);
-        prefs.putString("passkey", mqttPasskey);
+        strncpy(iotkuPasskey, customPasskey.getValue(), sizeof(iotkuPasskey) - 1);
+        prefs.putString("passkey", iotkuPasskey);
     }
     prefs.end();
 
-    wsClient.beginSSL(MQTT_BROKER, MQTT_WSS_PORT, MQTT_WS_PATH, "", "mqtt");
-    wsClient.setReconnectInterval(3000);
-    mqttClient.begin(wsClient);
+    String telemetryUrl = "/?idsensor=" + String(IOTKU_TELEMETRY_ID) + "&passkey=" + String(iotkuPasskey);
+    String commandUrl   = "/?idsensor=" + String(IOTKU_COMMAND_ID)   + "&passkey=" + String(iotkuPasskey);
+
+    wsTelemetry.beginSSL(IOTKU_HOST, IOTKU_WSS_PORT, telemetryUrl.c_str());
+    wsTelemetry.onEvent(onTelemetryWsEvent);
+    wsTelemetry.setReconnectInterval(5000);
+
+    wsCommand.beginSSL(IOTKU_HOST, IOTKU_WSS_PORT, commandUrl.c_str());
+    wsCommand.onEvent(onCommandWsEvent);
+    wsCommand.setReconnectInterval(5000);
 }
 
 // ============================================================
@@ -514,12 +523,11 @@ void loop() {
     processSerialCommands();
 
     if (WiFi.status() == WL_CONNECTED) {
-        wsClient.loop();
-        connectMqttIfReady();
-        mqttClient.update();
+        wsTelemetry.loop();
+        wsCommand.loop();
     }
 
-    digitalWrite(PIN_STATUS_LED, mqttClient.isConnected() ? HIGH : LOW);
+    digitalWrite(PIN_STATUS_LED, (wsTelemetryConnected && wsCommandConnected) ? HIGH : LOW);
 
     uint32_t now = millis();
     if (now - lastUsbStreamMs >= USB_STREAM_INTERVAL_MS) {
@@ -533,7 +541,7 @@ void loop() {
         bool justTripped = (!prevAlarm && alarmState);
         if (justTripped || (now - lastTelemetryMs >= TELEMETRY_INTERVAL_MS)) {
             lastTelemetryMs = now;
-            publishTelemetry(justTripped);
+            publishTelemetry();
         }
     }
 }

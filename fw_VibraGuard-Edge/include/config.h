@@ -53,19 +53,15 @@ constexpr double  DANGER_RMS_G        = 2.0;   // Danger / Auto-cutoff level (2.
 constexpr uint8_t DANGER_STREAK_LIMIT = 10;    // ~170 ms sustained @ 60 FPS before trip
 
 // ============================================================
-// Network & MQTT over WSS (iotku.org)
+// Network & iotku.org WebSocket Secure (WSS)
 // ============================================================
-constexpr char     MQTT_BROKER[]      = "iotku.org";
-constexpr uint16_t MQTT_WSS_PORT      = 443;
-constexpr char     MQTT_WS_PATH[]     = "/mqtt";
-constexpr char     MQTT_DEVICE_ID[]   = "VibraGuard-node01";
-constexpr char     MQTT_USERNAME[]    = "vibraguard";
-constexpr char     DEFAULT_PASSKEY[]  = "vibraguard-passkey";
-
-constexpr char TOPIC_TELEMETRY[] = "vibraguard/node01/telemetry";
-constexpr char TOPIC_COMMAND[]   = "vibraguard/node01/command";
+constexpr char     IOTKU_HOST[]         = "iotku.org";
+constexpr uint16_t IOTKU_WSS_PORT       = 443;
+constexpr char     IOTKU_TELEMETRY_ID[] = "00868";   // VibraGuard_Telemetry
+constexpr char     IOTKU_COMMAND_ID[]   = "00870";   // VibraGuard_Command
+constexpr char     DEFAULT_PASSKEY[]    = "123123";  // Account passkey
 
 constexpr uint32_t USB_BAUD_RATE          = 921600;  // Max stable USB-UART baud (~50 FPS)
-constexpr uint32_t USB_STREAM_INTERVAL_MS = 0;       // Free-running ~60 FPS sliding window
-constexpr uint32_t TELEMETRY_INTERVAL_MS  = 1000;    // 1 Hz MQTT cloud telemetry
+constexpr uint32_t USB_STREAM_INTERVAL_MS = 0;       // Free-running ~59 FPS sliding window
+constexpr uint32_t TELEMETRY_INTERVAL_MS  = 1000;    // 1 Hz iotku.org WSS publish
 constexpr uint32_t WIFI_PORTAL_TIMEOUT_S  = 20;
