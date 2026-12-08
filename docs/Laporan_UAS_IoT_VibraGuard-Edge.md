@@ -7,6 +7,7 @@
 - **Program Studi:** S1 Teknik Elektro, Fakultas Teknik, Universitas Negeri Yogyakarta
 - **Kelas / Group:** K
 - **Dosen Pengampu:** Vando Gusti Al Hakim, S.Pd., M.Sc., Ph.D.
+- **Repositori GitHub:** https://github.com/Nurwacana/VibraGuard-Edge
 
 **Anggota Kelompok:**
 1. **Muhammad Nur Wicaksono** (NIM: `24051030037`)

@@ -26,4 +26,5 @@ Seluruh komponen didesain untuk cetak 3D **PLA** (*single component*, tanpa baut
 - **Imbalance Test Rig (`cross_pg45_10cm`):** Bentuk *cross* 100 mm × 100 mm, tebal 10 mm, lebar lengan 18 mm, dilengkapi 2 lubang holder ber-cutout samping per lengan (R = 26 mm & R = 40 mm) yang aman untuk simulasi beban tak seimbang hingga ~2000 RPM (`5 kgf·cm`).
 
 ## Lisensi
-Proyek ini menggunakan lisensi [MIT](LICENSE).
+Proyek ini menggunakan lisensi [MIT](LICENSE).  
+Repositori: [https://github.com/Nurwacana/VibraGuard-Edge](https://github.com/Nurwacana/VibraGuard-Edge)
