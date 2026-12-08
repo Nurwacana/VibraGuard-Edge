@@ -86,8 +86,13 @@
       <h1>VibraGuard-Edge Studio <span class="sub">| USB Real-Time Analyzer (6.66 kHz LSM6DSO | Cutoff 2.0 g)</span></h1>
       <div class="sub" id="connText">Status: Terputus — Gunakan Chrome / Edge lalu klik Hubungkan USB</div>
     </div>
-    <div style="display:flex; gap:8px;">
-      <button class="btn btn-primary" id="btnConnect">Hubungkan USB (2 Mbps)</button>
+    <div style="display:flex; gap:8px; align-items:center;">
+      <select id="baudSelect" class="btn" style="padding:7px 10px;">
+        <option value="2000000" selected>2000000 baud</option>
+        <option value="1500000">1500000 baud</option>
+        <option value="921600">921600 baud</option>
+      </select>
+      <button class="btn btn-primary" id="btnConnect">Hubungkan USB</button>
       <button class="btn" id="btnDisconnect" disabled>Putuskan</button>
       <button class="btn" id="btnCsv">Export CSV</button>
     </div>
@@ -335,13 +340,14 @@
         return;
       }
       try {
+        const baud = Number(document.getElementById("baudSelect").value);
         port = await navigator.serial.requestPort();
-        await port.open({ baudRate: 2000000 });
+        await port.open({ baudRate: baud });
         writer = port.writable.getWriter();
         keepReading = true;
         setControlsEnabled(true);
-        document.getElementById("connText").textContent = "Status: Terhubung via USB (2000000 baud | ~60 FPS)";
-        addLog("USB Serial connected @ 2000000 baud");
+        document.getElementById("connText").textContent = `Status: Terhubung via USB (${baud} baud | ~60 FPS)`;
+        addLog(`USB Serial connected @ ${baud} baud`);
 
         const decoder = new TextDecoderStream();
         port.readable.pipeTo(decoder.writable);
