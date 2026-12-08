@@ -83,7 +83,7 @@
 <body>
   <header>
     <div>
-      <h1>VibraGuard-Edge Studio <span class="sub">| USB Real-Time Analyzer (6.66 kHz LSM6DSO | Cutoff 2.0 g)</span></h1>
+      <h1>VibraGuard-Edge Studio <span class="sub">| USB Real-Time Analyzer (1660 Hz / 1.62 Hz/bin | ISO 20816 + Cutoff 2.0 g)</span></h1>
       <div class="sub" id="connText">Status: Terputus — Gunakan Chrome / Edge lalu klik Hubungkan USB</div>
     </div>
     <div style="display:flex; gap:8px; align-items:center;">
@@ -115,6 +115,7 @@
     <div class="card">
       <div class="kpi-label">Getaran RMS (Cutoff 2.0 g)</div>
       <div class="kpi-val" id="kpiRms">0.0000 g</div>
+      <div class="sub" id="kpiVel">Vel (ISO): 0.00 mm/s</div>
       <span class="badge badge-ok" id="kpiStatus">NORMAL</span>
     </div>
     <div class="card">
@@ -140,7 +141,7 @@
       <div class="chart-box"><canvas id="timeChart"></canvas></div>
     </div>
     <div class="card">
-      <div class="kpi-label" style="margin-bottom:8px;">Diagram Frekuensi Logaritmik (Log Scale 10 Hz – 3330 Hz | 0 – 1.0 g+)</div>
+      <div class="kpi-label" style="margin-bottom:8px;">Diagram Frekuensi Logaritmik (Log Scale 5 Hz – 830 Hz | 1.62 Hz/bin)</div>
       <div class="chart-box"><canvas id="fftChart"></canvas></div>
     </div>
   </section>
@@ -236,12 +237,12 @@
         scales: {
           x: {
             type: "logarithmic",
-            min: 10,
-            max: 3400,
+            min: 5,
+            max: 850,
             title: { display: true, text: "Frekuensi (Hz - Skala Logaritmik)", color: "#94a3b8" },
             ticks: {
               color: "#94a3b8",
-              callback: (v) => [10, 20, 50, 100, 200, 500, 1000, 2000, 3330].includes(v) ? v + " Hz" : ""
+              callback: (v) => [5, 10, 20, 50, 100, 200, 500, 830].includes(v) ? v + " Hz" : ""
             },
             grid: { color: "#1e293b" }
           },
@@ -285,6 +286,9 @@
       if (!d) return;
 
       document.getElementById("kpiRms").textContent = Number(d.rms).toFixed(4) + " g";
+      if (d.vel !== undefined) {
+        document.getElementById("kpiVel").textContent = `Vel (ISO): ${Number(d.vel).toFixed(2)} mm/s`;
+      }
       const badge = document.getElementById("kpiStatus");
       badge.textContent = d.status;
       badge.className = "badge " + (d.status === "DANGER" ? "badge-danger" : d.status === "WARNING" ? "badge-warn" : "badge-ok");
@@ -318,7 +322,7 @@
         timeChart.update("none");
       }
       if (Array.isArray(d.fft) && d.fft.length > 0) {
-        fftChart.data.datasets[0].data = d.fft.map(pt => ({ x: Math.max(10, pt[0]), y: pt[1] }));
+        fftChart.data.datasets[0].data = d.fft.map(pt => ({ x: Math.max(5, pt[0]), y: pt[1] }));
         fftChart.update("none");
       }
 
