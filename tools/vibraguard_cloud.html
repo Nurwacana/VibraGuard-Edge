@@ -96,6 +96,12 @@
     </div>
   </section>
 
+  <section class="card conn-bar" style="margin-bottom:16px;">
+    <label>Warning RMS (g)<input id="thWarn" type="number" step="0.05" min="0.05" class="btn" value="1.0" style="width:110px;"></label>
+    <label>Danger Cutoff (g)<input id="thDanger" type="number" step="0.1" min="0.2" class="btn" value="2.0" style="width:110px;"></label>
+    <button class="btn btn-primary" id="btnApplyTh" disabled>Terapkan Threshold (NVS)</button>
+  </section>
+
   <section class="grid-kpi">
     <div class="card">
       <div class="kpi-label">Getaran RMS (Cutoff 2.0 g)</div>
@@ -192,7 +198,7 @@
     function setConnectedUi(ok) {
       document.getElementById("btnConnect").disabled = ok;
       document.getElementById("btnDisconnect").disabled = !ok;
-      ["btnOn", "btnOff", "btnRev", "btnReset", "btn500", "pwmSlider"].forEach(id => {
+      ["btnOn", "btnOff", "btnRev", "btnReset", "btn500", "pwmSlider", "btnApplyTh"].forEach(id => {
         document.getElementById(id).disabled = !ok;
       });
     }
@@ -318,6 +324,16 @@
     const slider = document.getElementById("pwmSlider");
     slider.addEventListener("input", () => { document.getElementById("pwmVal").textContent = slider.value; });
     slider.addEventListener("change", () => sendCommand({ pwm: Number(slider.value) }, "PWM=" + slider.value));
+
+    document.getElementById("btnApplyTh").addEventListener("click", () => {
+      if (!wsCmd || wsCmd.readyState !== WebSocket.OPEN) return;
+      const warn_g = Number(document.getElementById("thWarn").value);
+      const dng_g  = Number(document.getElementById("thDanger").value);
+      const payload = JSON.stringify({ warn_g, dng_g });
+      wsCmd.send(payload);
+      document.getElementById("kpiRms").previousElementSibling.textContent = `Getaran RMS (Cutoff ${dng_g.toFixed(1)} g)`;
+      addLog(`TX Threshold (00870) -> ${payload}`);
+    });
   </script>
 </body>
 </html>

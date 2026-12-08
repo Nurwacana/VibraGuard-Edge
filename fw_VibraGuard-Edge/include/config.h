@@ -33,7 +33,8 @@ constexpr uint8_t  MOTOR_DEFAULT_PWM = 128;    // Tune via Serial/MQTT "PWM:<0-2
 // ============================================================
 // SparkFun LSM6DSO & Edge FFT / RMS Configuration
 // ============================================================
-constexpr uint16_t FFT_SAMPLES           = 1024;    // 1024-pt @ 1660 Hz = 1.62 Hz/bin resolution
+constexpr uint16_t FFT_SAMPLES           = 512;     // 512-pt @ 1660 Hz = 3.24 Hz/bin (~308 ms window)
+constexpr uint16_t RMS_WINDOW_SAMPLES    = 128;     // Fast 128-sample (~77 ms) RMS response
 constexpr uint16_t NEW_SAMPLES_PER_FRAME = 28;      // 28 * 602us = 16.8 ms -> ~59 FPS!
 constexpr uint8_t  WAVE_PREVIEW_POINTS   = 28;      // 1:1 fresh samples per frame for USB
 constexpr uint8_t  FFT_LOG_POINTS        = 56;      // 56 log-spaced FFT bins (5..830 Hz)

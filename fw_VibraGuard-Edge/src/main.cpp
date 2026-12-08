@@ -196,20 +196,25 @@ void acquireAndAnalyzeVibration() {
         }
     }
 
-    // Compute mean over full 512-sample sliding window
+    // Compute mean over full 512-sample FFT window
     double sumMag = 0.0;
     for (uint16_t i = 0; i < FFT_SAMPLES; i++) {
         sumMag += ringBuf[i];
     }
     double meanMag = sumMag / FFT_SAMPLES;
 
-    double sumSq = 0.0;
     for (uint16_t i = 0; i < FFT_SAMPLES; i++) {
         vReal[i] = ringBuf[i] - meanMag;
         vImag[i] = 0.0;
+    }
+
+    // Fast RMS over only the newest RMS_WINDOW_SAMPLES (128 samples = ~77 ms)
+    const uint16_t rmsStart = FFT_SAMPLES - RMS_WINDOW_SAMPLES;
+    double sumSq = 0.0;
+    for (uint16_t i = rmsStart; i < FFT_SAMPLES; i++) {
         sumSq += vReal[i] * vReal[i];
     }
-    lastRmsG = sqrt(sumSq / FFT_SAMPLES);
+    lastRmsG = sqrt(sumSq / RMS_WINDOW_SAMPLES);
 
     // 1:1 newest 28 AC samples for crisp waveform
     for (uint8_t p = 0; p < WAVE_PREVIEW_POINTS; p++) {
@@ -370,10 +375,31 @@ void handleCommandPayload(const String& payload) {
         setMotorPwm(static_cast<uint8_t>(val), "IOTKU");
         return;
     }
+    if (cmd.startsWith("WARN:") || cmd.startsWith("warn:")) {
+        cfg.warnRmsG = constrain(cmd.substring(5).toDouble(), 0.05, 15.0);
+        if (cfg.dangerRmsG < cfg.warnRmsG) cfg.dangerRmsG = cfg.warnRmsG;
+        saveConfigToNvs();
+        return;
+    }
+    if (cmd.startsWith("DANGER:") || cmd.startsWith("danger:")) {
+        cfg.dangerRmsG = constrain(cmd.substring(7).toDouble(), cfg.warnRmsG, 16.0);
+        saveConfigToNvs();
+        return;
+    }
 
-    // 3. Fallback JSON commands ({"motor":true,"pwm":128,"reset":true,"reverse":false})
+    // 3. Fallback JSON commands ({"motor":true,"pwm":128,"reset":true,"reverse":false,"warn_g":1.0,"dng_g":2.0})
     JsonDocument doc;
     if (deserializeJson(doc, cmd) == DeserializationError::Ok) {
+        bool cfgUpdated = false;
+        if (doc["warn_g"].is<double>()) {
+            cfg.warnRmsG = constrain(doc["warn_g"].as<double>(), 0.05, 15.0);
+            cfgUpdated = true;
+        }
+        if (doc["dng_g"].is<double>()) {
+            cfg.dangerRmsG = constrain(doc["dng_g"].as<double>(), cfg.warnRmsG, 16.0);
+            cfgUpdated = true;
+        }
+        if (cfgUpdated) saveConfigToNvs();
         if (doc["reset"].is<bool>() && doc["reset"].as<bool>()) {
             resetAlarm("IOTKU-JSON");
         }
