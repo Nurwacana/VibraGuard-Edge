@@ -131,11 +131,11 @@
 
   <section class="charts">
     <div class="card">
-      <div class="kpi-label" style="margin-bottom:8px;">Diagram Berbasis Waktu (Normalized ±2.0 g Range @ 6.66 kHz)</div>
+      <div class="kpi-label" style="margin-bottom:8px;">Diagram Berbasis Waktu (Sliding 5 Detik | ±1.0 g+ Auto-Scale)</div>
       <div class="chart-box"><canvas id="timeChart"></canvas></div>
     </div>
     <div class="card">
-      <div class="kpi-label" style="margin-bottom:8px;">Diagram Frekuensi Logaritmik (Log Scale 10 Hz – 3330 Hz, Amplitudo g)</div>
+      <div class="kpi-label" style="margin-bottom:8px;">Diagram Frekuensi Logaritmik (Log Scale 10 Hz – 3330 Hz | 0 – 1.0 g+)</div>
       <div class="chart-box"><canvas id="fftChart"></canvas></div>
     </div>
   </section>
@@ -166,26 +166,44 @@
     const timeCtx = document.getElementById("timeChart").getContext("2d");
     const fftCtx = document.getElementById("fftChart").getContext("2d");
 
+    const SLIDE_POINTS = 400; // ~5 seconds sliding window (8 pts/frame @ ~12 Hz)
+    const timeWaveBuf = Array(SLIDE_POINTS).fill(0);
+    const timeRmsBuf = Array(SLIDE_POINTS).fill(0);
+    const timeLabels = Array.from({ length: SLIDE_POINTS }, (_, i) => {
+      const sec = -((SLIDE_POINTS - 1 - i) * 5.0 / SLIDE_POINTS);
+      return sec.toFixed(1) + "s";
+    });
+
     const timeChart = new Chart(timeCtx, {
       type: "line",
       data: {
-        labels: Array.from({ length: 128 }, (_, i) => (i * 0.15).toFixed(1)),
-        datasets: [{
-          label: "Akselerasi AC (g)",
-          data: Array(128).fill(0),
-          borderColor: "#38bdf8",
-          borderWidth: 1.8,
-          pointRadius: 0,
-          tension: 0.1
-        }]
+        labels: timeLabels,
+        datasets: [
+          {
+            label: "Akselerasi AC (g)",
+            data: timeWaveBuf,
+            borderColor: "#38bdf8",
+            borderWidth: 1.4,
+            pointRadius: 0,
+            tension: 0.1
+          },
+          {
+            label: "RMS (g)",
+            data: timeRmsBuf,
+            borderColor: "#f59e0b",
+            borderWidth: 2,
+            pointRadius: 0,
+            tension: 0.2
+          }
+        ]
       },
       options: {
         responsive: true, maintainAspectRatio: false, animation: false,
         scales: {
-          x: { title: { display: true, text: "Waktu (ms)", color: "#94a3b8" }, ticks: { color: "#94a3b8", maxTicksLimit: 8 }, grid: { color: "#1e293b" } },
+          x: { title: { display: true, text: "Waktu Geser / Sliding (detik)", color: "#94a3b8" }, ticks: { color: "#94a3b8", maxTicksLimit: 11 }, grid: { color: "#1e293b" } },
           y: {
             title: { display: true, text: "Amplitudo (g)", color: "#94a3b8" },
-            suggestedMin: -0.5, suggestedMax: 0.5,
+            suggestedMin: -1.0, suggestedMax: 1.0,
             ticks: { color: "#94a3b8" }, grid: { color: "#1e293b" }
           }
         },
@@ -225,7 +243,7 @@
           y: {
             title: { display: true, text: "Amplitudo (g)", color: "#94a3b8" },
             beginAtZero: true,
-            suggestedMax: 0.25,
+            suggestedMax: 1.0,
             ticks: { color: "#94a3b8" },
             grid: { color: "#1e293b" }
           }
@@ -279,7 +297,18 @@
       document.getElementById("kpiMotorState").textContent = `Motor: ${d.motor ? "ON" : "OFF"} (${d.rev ? "REV" : "FWD"}, PWM ${d.pwm})`;
 
       if (Array.isArray(d.wave) && d.wave.length === 128) {
-        timeChart.data.datasets[0].data = d.wave;
+        // Push 8 downsampled points (preserving peak sign) into the 5-second sliding buffer
+        for (let g = 0; g < 8; g++) {
+          let peak = 0;
+          for (let j = 0; j < 16; j++) {
+            const v = d.wave[g * 16 + j];
+            if (Math.abs(v) > Math.abs(peak)) peak = v;
+          }
+          timeWaveBuf.shift();
+          timeWaveBuf.push(peak);
+          timeRmsBuf.shift();
+          timeRmsBuf.push(Number(d.rms));
+        }
         timeChart.update("none");
       }
       if (Array.isArray(d.fft) && d.fft.length > 0) {
