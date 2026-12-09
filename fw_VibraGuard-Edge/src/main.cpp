@@ -61,7 +61,10 @@ struct RuntimeConfig {
 };
 
 RuntimeConfig cfg;
+WiFiManager wm;
+WiFiManagerParameter* customPasskeyParam = nullptr;
 bool shouldSaveConfig = false;
+bool wssStarted = false;
 bool wsTelemetryConnected = false;
 bool wsCommandConnected = false;
 
@@ -1004,24 +1007,25 @@ void saveConfigCallback() {
 void setupWiFi() {
     loadConfigFromNvs();
 
-    WiFiManager wm;
+    wm.setDebugOutput(false);
     wm.setSaveConfigCallback(saveConfigCallback);
-    wm.setConfigPortalTimeout(WIFI_PORTAL_TIMEOUT_S);
+    wm.setConfigPortalBlocking(false);
+    wm.setConfigPortalTimeout(0); // Keep VibraGuard-Setup hotspot open in USB/Edge mode
+    wm.setConnectTimeout(5);      // Fast 5s check for saved WiFi, then non-blocking AP+USB
 
-    WiFiManagerParameter customPasskey("passkey", "iotku.org Passkey", cfg.passkey, sizeof(cfg.passkey));
-    wm.addParameter(&customPasskey);
+    if (!customPasskeyParam) {
+        customPasskeyParam = new WiFiManagerParameter("passkey", "iotku.org Passkey", cfg.passkey, sizeof(cfg.passkey));
+        wm.addParameter(customPasskeyParam);
+    }
 
     bool res = wm.autoConnect("VibraGuard-Setup", "12345678");
-    if (!res) {
-        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] Offline Edge Mode\"}"));
+    if (res) {
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] Connected to saved WiFi\"}"));
+        startWssClients();
+        wssStarted = true;
+    } else {
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] USB/Edge Mode active (Hotspot VibraGuard-Setup terbuka)\"}"));
     }
-
-    if (shouldSaveConfig) {
-        strlcpy(cfg.passkey, customPasskey.getValue(), sizeof(cfg.passkey));
-        saveConfigToNvs();
-    }
-
-    startWssClients();
 }
 
 // ============================================================
@@ -1056,13 +1060,11 @@ void processSerialCommands() {
         prefs.begin("vibraguard", false);
         prefs.clear();
         prefs.end();
-        WiFiManager wm;
         wm.resetSettings();
         Serial.println(F("{\"type\":\"log\",\"msg\":\"[CFG] Factory reset complete. Rebooting...\"}"));
         delay(500);
         ESP.restart();
     } else if (line.equalsIgnoreCase("WIFI_RESET")) {
-        WiFiManager wm;
         wm.resetSettings();
         ESP.restart();
     }
@@ -1114,10 +1116,21 @@ void setup() {
 }
 
 void loop() {
+    wm.process();
+    if (shouldSaveConfig && customPasskeyParam) {
+        shouldSaveConfig = false;
+        strlcpy(cfg.passkey, customPasskeyParam->getValue(), sizeof(cfg.passkey));
+        saveConfigToNvs();
+    }
+
     processSerialCommands();
     updateMotorRamp();
 
     if (WiFi.status() == WL_CONNECTED) {
+        if (!wssStarted) {
+            startWssClients();
+            wssStarted = true;
+        }
         wsTelemetry.loop();
         wsCommand.loop();
     }
