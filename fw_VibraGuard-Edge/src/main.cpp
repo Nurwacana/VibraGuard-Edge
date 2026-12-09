@@ -65,6 +65,10 @@ WiFiManager wm;
 WiFiManagerParameter* customPasskeyParam = nullptr;
 bool shouldSaveConfig = false;
 bool wssStarted = false;
+bool wifiConnecting = false;
+bool apPortalStarted = false;
+uint32_t wifiConnectStartMs = 0;
+uint32_t lastWifiRetryMs = 0;
 bool wsTelemetryConnected = false;
 bool wsCommandConnected = false;
 
@@ -1010,21 +1014,27 @@ void setupWiFi() {
     wm.setDebugOutput(false);
     wm.setSaveConfigCallback(saveConfigCallback);
     wm.setConfigPortalBlocking(false);
-    wm.setConfigPortalTimeout(0); // Keep VibraGuard-Setup hotspot open in USB/Edge mode
-    wm.setConnectTimeout(5);      // Fast 5s check for saved WiFi, then non-blocking AP+USB
+    wm.setConfigPortalTimeout(0); // Keep VibraGuard-Setup hotspot open once started
 
     if (!customPasskeyParam) {
         customPasskeyParam = new WiFiManagerParameter("passkey", "iotku.org Passkey", cfg.passkey, sizeof(cfg.passkey));
         wm.addParameter(customPasskeyParam);
     }
 
-    bool res = wm.autoConnect("VibraGuard-Setup", "12345678");
-    if (res) {
-        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] Connected to saved WiFi\"}"));
-        startWssClients();
-        wssStarted = true;
+    if (wm.getWiFiIsSaved()) {
+        WiFi.mode(WIFI_STA);
+        WiFi.setAutoReconnect(true);
+        WiFi.begin();
+        wifiConnecting = true;
+        apPortalStarted = false;
+        wifiConnectStartMs = millis();
+        lastWifiRetryMs = wifiConnectStartMs;
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] USB aktif! Mencoba konek WiFi selama 20 detik...\"}"));
     } else {
-        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] USB/Edge Mode active (Hotspot VibraGuard-Setup terbuka)\"}"));
+        wm.startConfigPortal("VibraGuard-Setup", "12345678");
+        wifiConnecting = false;
+        apPortalStarted = true;
+        Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] Belum ada WiFi tersimpan -> AP VibraGuard-Setup aktif (USB jalan)\"}"));
     }
 }
 
@@ -1116,7 +1126,36 @@ void setup() {
 }
 
 void loop() {
-    wm.process();
+    uint32_t nowLoop = millis();
+
+    if (wifiConnecting) {
+        if (WiFi.status() == WL_CONNECTED) {
+            wifiConnecting = false;
+            Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] Terhubung ke WiFi tersimpan\"}"));
+            if (!wssStarted) {
+                startWssClients();
+                wssStarted = true;
+            }
+        } else if (nowLoop - wifiConnectStartMs >= 20000UL) {
+            wifiConnecting = false;
+            if (!apPortalStarted) {
+                wm.startConfigPortal("VibraGuard-Setup", "12345678");
+                apPortalStarted = true;
+                Serial.println(F("{\"type\":\"log\",\"msg\":\"[WiFi] Timeout 20 detik -> Pindah ke AP VibraGuard-Setup (USB tetap jalan)\"}"));
+            }
+        } else if (nowLoop - lastWifiRetryMs >= 3000UL) {
+            lastWifiRetryMs = nowLoop;
+            wl_status_t st = WiFi.status();
+            if (st == WL_DISCONNECTED || st == WL_CONNECT_FAILED || st == WL_NO_SSID_AVAIL) {
+                WiFi.reconnect();
+            }
+        }
+    }
+
+    if (apPortalStarted) {
+        wm.process();
+    }
+
     if (shouldSaveConfig && customPasskeyParam) {
         shouldSaveConfig = false;
         strlcpy(cfg.passkey, customPasskeyParam->getValue(), sizeof(cfg.passkey));
